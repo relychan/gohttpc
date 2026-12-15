@@ -246,3 +246,67 @@ func TestHTTPErrorFromResponse_ErrorString(t *testing.T) {
 		t.Errorf("expected error string to contain 'token expired', got: %s", errStr)
 	}
 }
+
+func TestHTTPErrorFromResponse_NullJSONBody(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte("null"))
+	}))
+	defer server.Close()
+
+	_, err := executeGet(t, server.URL+"/")
+
+	httpErr := assertHTTPError(t, err, http.StatusInternalServerError)
+
+	if _, ok := httpErr.Extensions["headers"]; !ok {
+		t.Error("expected headers in the error extensions")
+	}
+}
+
+func TestHTTPErrorFromResponse_MaskSensitiveHeaders(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Set-Cookie", "session=secret-session")
+		w.Header().Set("X-Request-Id", "request-1")
+		w.WriteHeader(http.StatusBadRequest)
+	}))
+	defer server.Close()
+
+	_, err := executeGet(t, server.URL+"/")
+
+	httpErr := assertHTTPError(t, err, http.StatusBadRequest)
+
+	headers, ok := httpErr.Extensions["headers"].(map[string]string)
+	if !ok {
+		t.Fatalf("expected headers map, got %T", httpErr.Extensions["headers"])
+	}
+
+	if headers["set-cookie"] != "[REDACTED]" {
+		t.Errorf("expected set-cookie to be masked, got: %q", headers["set-cookie"])
+	}
+
+	if headers["x-request-id"] != "request-1" {
+		t.Errorf("expected x-request-id to be kept, got: %q", headers["x-request-id"])
+	}
+
+	if strings.Contains(err.Error(), "secret-session") {
+		t.Errorf("expected the error message not to contain the cookie value, got: %s", err.Error())
+	}
+}
+
+func TestHTTPErrorFromResponse_LimitBodySize(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/plain")
+		w.WriteHeader(http.StatusInternalServerError)
+		_, _ = w.Write([]byte(strings.Repeat("a", 2<<20)))
+	}))
+	defer server.Close()
+
+	_, err := executeGet(t, server.URL+"/")
+
+	httpErr := assertHTTPError(t, err, http.StatusInternalServerError)
+
+	if len(httpErr.Detail) != 1<<20 {
+		t.Errorf("expected the error detail to be limited to 1 MiB, got %d bytes", len(httpErr.Detail))
+	}
+}

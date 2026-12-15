@@ -18,6 +18,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/relychan/gocompress"
 	"github.com/relychan/gohttpc"
 	"github.com/relychan/gohttpc/authc"
 	"github.com/relychan/goutils"
@@ -27,6 +28,9 @@ import (
 type HTTPClientConfig struct {
 	// Default maximum timeout in seconds that is applied for all requests.
 	Timeout int `json:"timeout,omitempty" jsonschema:"minimum=0" yaml:"timeout"`
+	// Maximum size in bytes of a response body after it is decompressed from the Content-Encoding header.
+	// It protects the client from decompression bombs. Zero, negative or unset means no limit.
+	MaxDecompressedSize int64 `json:"maxDecompressedSize,omitempty" yaml:"maxDecompressedSize,omitempty"`
 	// Transport stores the http.Transport configuration for the http client.
 	Transport *gohttpc.HTTPTransportConfig `json:"transport,omitempty" yaml:"transport,omitempty"`
 	// The transport layer security (LTS) configuration for the mutualTLS authentication.
@@ -40,6 +44,7 @@ type HTTPClientConfig struct {
 // IsZero if the current instance is empty.
 func (c *HTTPClientConfig) IsZero() bool {
 	return c.Timeout <= 0 &&
+		c.MaxDecompressedSize == 0 &&
 		goutils.IsZeroPtr(c.Transport) &&
 		goutils.IsZeroPtr(c.TLS) &&
 		goutils.IsZeroPtr(c.Retry) &&
@@ -49,6 +54,7 @@ func (c *HTTPClientConfig) IsZero() bool {
 // Equal checks if the target value is equal.
 func (j HTTPClientConfig) Equal(target HTTPClientConfig) bool {
 	return j.Timeout == target.Timeout &&
+		j.MaxDecompressedSize == target.MaxDecompressedSize &&
 		goutils.EqualPtr(j.Transport, target.Transport) &&
 		goutils.EqualPtr(j.TLS, target.TLS) &&
 		goutils.EqualPtr(j.Retry, target.Retry) &&
@@ -81,6 +87,12 @@ func NewClientOptionsFromConfig(
 
 	if config.Timeout > 0 {
 		opts.Timeout = time.Duration(config.Timeout) * time.Second
+	}
+
+	if config.MaxDecompressedSize > 0 {
+		opts.Compressors = gocompress.NewCompressors(
+			gocompress.WithMaxDecompressedSize(config.MaxDecompressedSize),
+		)
 	}
 
 	if config.Retry != nil {

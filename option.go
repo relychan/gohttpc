@@ -22,6 +22,7 @@ import (
 
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/hasura/goenvconf"
+	"github.com/relychan/gocompress"
 	"github.com/relychan/gohttpc/authc/authscheme"
 	"go.opentelemetry.io/otel/attribute"
 )
@@ -41,9 +42,14 @@ type RequestOptions struct {
 	AllowedTraceRequestHeaders  []string
 	AllowedTraceResponseHeaders []string
 	LogLevel                    slog.Level
-	TraceHighCardinalityPath    bool
-	MetricHighCardinalityPath   bool
-	ClientTraceEnabled          bool
+	// Compressors compress request bodies and decompress response bodies according to
+	// the Content-Encoding header. Create it with [gocompress.WithMaxDecompressedSize] to
+	// protect the client from decompression bombs. If nil, [gocompress.Default] is used,
+	// which has no size limit.
+	Compressors               *gocompress.Compressors
+	TraceHighCardinalityPath  bool
+	MetricHighCardinalityPath bool
+	ClientTraceEnabled        bool
 }
 
 var _ RequestOptionsGetter = (*RequestOptions)(nil)
@@ -61,6 +67,15 @@ func (ro *RequestOptions) IsTraceRequestHeadersEnabled() bool {
 // IsTraceResponseHeadersEnabled checks if the trace request headers are enabled.
 func (ro *RequestOptions) IsTraceResponseHeadersEnabled() bool {
 	return ro.AllowedTraceResponseHeaders == nil || len(ro.AllowedTraceResponseHeaders) > 0
+}
+
+// getCompressors returns the configured compressors or the default one.
+func (ro *RequestOptions) getCompressors() *gocompress.Compressors {
+	if ro.Compressors != nil {
+		return ro.Compressors
+	}
+
+	return gocompress.Default
 }
 
 // ClientOptions defines options for the client.
@@ -153,6 +168,16 @@ func WithRetry(retry retrypolicy.RetryPolicy[*http.Response]) ClientOption {
 func WithTimeout(timeout time.Duration) ClientOption {
 	return func(co *ClientOptions) {
 		co.Timeout = timeout
+	}
+}
+
+// WithCompressors creates an option to set the compressors for request and response bodies.
+// For example, to limit the size of decompressed response bodies:
+//
+//	gohttpc.WithCompressors(gocompress.NewCompressors(gocompress.WithMaxDecompressedSize(100 << 20)))
+func WithCompressors(compressors *gocompress.Compressors) ClientOption {
+	return func(co *ClientOptions) {
+		co.Compressors = compressors
 	}
 }
 

@@ -611,6 +611,10 @@
           "minimum": 0,
           "description": "Default maximum timeout in seconds that is applied for all requests."
         },
+        "maxDecompressedSize": {
+          "type": "integer",
+          "description": "Maximum size in bytes of a response body after it is decompressed from the Content-Encoding header.\nIt protects the client from decompression bombs. Zero, negative or unset means no limit."
+        },
         "transport": {
           "$ref": "#/$defs/HTTPTransportConfig",
           "description": "Transport stores the http.Transport configuration for the http client."

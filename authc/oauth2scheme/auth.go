@@ -21,11 +21,13 @@ import (
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/hasura/goenvconf"
 	"github.com/relychan/gohttpc/authc/authscheme"
 	"github.com/relychan/goutils"
 	"github.com/relychan/goutils/httpheader"
+	"golang.org/x/oauth2"
 	"golang.org/x/oauth2/clientcredentials"
 )
 
@@ -33,6 +35,13 @@ import (
 type OAuth2Credential struct {
 	oauth2Config *clientcredentials.Config
 	location     *authscheme.TokenLocation
+	tokenCache   *tokenCache
+}
+
+// tokenCache keeps the last token so that it is fetched again only when it expires.
+type tokenCache struct {
+	lock  sync.Mutex
+	token *oauth2.Token
 }
 
 var _ authscheme.HTTPClientAuthenticator = (*OAuth2Credential)(nil)
@@ -70,6 +79,7 @@ func NewOAuth2Credential(
 	client := &OAuth2Credential{
 		location:     location,
 		oauth2Config: oauth2Config,
+		tokenCache:   &tokenCache{},
 	}
 
 	return client, nil
@@ -85,13 +95,13 @@ func (oc *OAuth2Credential) Authenticate(
 		return authscheme.ErrAuthCredentialEmpty
 	}
 
-	// get the token from client credentials
-	token, err := oauth2Config.Token(req.Context())
+	token, err := oc.getToken(req)
 	if err != nil {
 		return err
 	}
 
-	location := oc.location
+	// Copy the location so that concurrent requests do not modify the shared value.
+	location := *oc.location
 
 	if location.Scheme == "" {
 		location.Scheme = strings.ToLower(token.Type())
@@ -111,6 +121,31 @@ func (oc OAuth2Credential) Equal(target OAuth2Credential) bool {
 // Close terminates internal processes before destroyed.
 func (*OAuth2Credential) Close() error {
 	return nil
+}
+
+// getToken returns the cached token, or fetches a new one from the token URL if it is expired.
+// Concurrent requests wait for a single fetch instead of each requesting a new token.
+func (oc *OAuth2Credential) getToken(req *http.Request) (*oauth2.Token, error) {
+	cache := oc.tokenCache
+	if cache == nil {
+		return oc.oauth2Config.Token(req.Context())
+	}
+
+	cache.lock.Lock()
+	defer cache.lock.Unlock()
+
+	if cache.token.Valid() {
+		return cache.token, nil
+	}
+
+	token, err := oc.oauth2Config.Token(req.Context())
+	if err != nil {
+		return nil, err
+	}
+
+	cache.token = token
+
+	return token, nil
 }
 
 // EqualClientCredentialsConfig checks if both client credentials configs are equal.
@@ -175,7 +210,7 @@ func newClientCredentialsConfig(
 		return nil, fmt.Errorf("clientSecret: %w", err)
 	}
 
-	var endpointParams url.Values
+	endpointParams := url.Values{}
 
 	for key, envValue := range flow.EndpointParams {
 		value, err := envValue.GetCustom(getter)

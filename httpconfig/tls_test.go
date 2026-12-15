@@ -725,3 +725,75 @@ func TestTLSConfig_Equal(t *testing.T) {
 		}
 	})
 }
+
+func TestLoadTLSConfig_CertPools(t *testing.T) {
+	caFile := filepath.Join("..", "testdata", "tls", "certs", "ca.crt")
+
+	caData, err := os.ReadFile(caFile)
+	if err != nil {
+		t.Fatalf("failed to read the CA file: %s", err)
+	}
+
+	caBase64 := base64.StdEncoding.EncodeToString(caData)
+
+	t.Run("no CAs keeps the system roots", func(t *testing.T) {
+		result, err := loadTLSConfig(&TLSConfig{MinVersion: "1.3"})
+		if err != nil {
+			t.Fatalf("expected nil error, got: %s", err)
+		}
+
+		if result.RootCAs != nil {
+			t.Error("expected nil RootCAs so that the system CAs are used")
+		}
+	})
+
+	testCases := []struct {
+		name   string
+		config TLSConfig
+	}{
+		{
+			name:   "caPem",
+			config: TLSConfig{CAPem: []goenvconf.EnvString{goenvconf.NewEnvStringValue(caBase64)}},
+		},
+		{
+			name:   "caFile",
+			config: TLSConfig{CAFile: []goenvconf.EnvString{goenvconf.NewEnvStringValue(caFile)}},
+		},
+		{
+			name:   "rootCAPem",
+			config: TLSConfig{RootCAPem: []goenvconf.EnvString{goenvconf.NewEnvStringValue(caBase64)}},
+		},
+		{
+			name:   "rootCAFile",
+			config: TLSConfig{RootCAFile: []goenvconf.EnvString{goenvconf.NewEnvStringValue(caFile)}},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name+" adds the CA to RootCAs", func(t *testing.T) {
+			result, err := loadTLSConfig(&tc.config)
+			if err != nil {
+				t.Fatalf("expected nil error, got: %s", err)
+			}
+
+			if result.RootCAs == nil {
+				t.Fatal("expected RootCAs to contain the CA")
+			}
+
+			if result.ClientCAs != nil {
+				t.Error("expected nil ClientCAs on a client")
+			}
+		})
+	}
+
+	t.Run("invalid PEM data", func(t *testing.T) {
+		invalidPem := base64.StdEncoding.EncodeToString([]byte("not a certificate"))
+
+		_, err := loadTLSConfig(&TLSConfig{
+			RootCAPem: []goenvconf.EnvString{goenvconf.NewEnvStringValue(invalidPem)},
+		})
+		if !errors.Is(err, errInvalidCACertificate) {
+			t.Errorf("expected errInvalidCACertificate, got: %v", err)
+		}
+	})
+}
