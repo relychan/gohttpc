@@ -15,10 +15,15 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"maps"
+	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/invopop/jsonschema"
 	"github.com/relychan/gohttpc/authc/authscheme"
@@ -71,6 +76,15 @@ func jsonSchemaConfiguration() error { //nolint:funlen
 		}
 	}
 
+	// goenvconf types have no jsonschema struct tags since v0.8.0.
+	// Their definitions are published in a separate schema file, which replaces the reflected ones.
+	envSchema, err := fetchGoEnvConfSchema()
+	if err != nil {
+		return err
+	}
+
+	maps.Copy(reflectSchema.Definitions, envSchema.Definitions)
+
 	// custom schema types
 	reflectSchema.Definitions["Duration"] = &jsonschema.Schema{
 		Type:        "string",
@@ -105,4 +119,48 @@ func jsonSchemaConfiguration() error { //nolint:funlen
 		schemaBytes,
 		0o644,
 	)
+}
+
+var (
+	errDownloadGoEnvConfSchema   = errors.New("failed to download goenvconf schema")
+	errEmptyGoEnvConfDefinitions = errors.New("goenvconf schema has no definitions")
+)
+
+const goEnvConfSchemaURL = "https://raw.githubusercontent.com/hasura/goenvconf/refs/heads/main/jsonschema/goenvconf.schema.json"
+
+// fetchGoEnvConfSchema downloads the JSON schema of goenvconf types.
+func fetchGoEnvConfSchema() (*jsonschema.Schema, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, goEnvConfSchemaURL, nil)
+	if err != nil {
+		return nil, err
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", errDownloadGoEnvConfSchema, err)
+	}
+
+	defer func() {
+		_ = resp.Body.Close()
+	}()
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("%w: %s", errDownloadGoEnvConfSchema, resp.Status)
+	}
+
+	var result jsonschema.Schema
+
+	err = json.NewDecoder(resp.Body).Decode(&result)
+	if err != nil {
+		return nil, fmt.Errorf("failed to decode goenvconf schema: %w", err)
+	}
+
+	if len(result.Definitions) == 0 {
+		return nil, fmt.Errorf("%w: %s", errEmptyGoEnvConfDefinitions, goEnvConfSchemaURL)
+	}
+
+	return &result, nil
 }

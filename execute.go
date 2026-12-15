@@ -453,7 +453,7 @@ func (r *Request) compressBody(logger *slog.Logger) (io.Reader, error) {
 	}
 
 	// should ignore the compression if the encoding isn't supported.
-	formats, err := gocompress.DefaultCompressor.ParseSupportedEncoding(encoding[0])
+	formats, err := gocompress.Default.ParseContentEncoding(encoding[0])
 	if err != nil {
 		logger.Warn(err.Error())
 	}
@@ -466,7 +466,7 @@ func (r *Request) compressBody(logger *slog.Logger) (io.Reader, error) {
 
 	var buf bytes.Buffer
 
-	_, err = gocompress.DefaultCompressor.CompressFormat(&buf, body, formats...)
+	_, err = gocompress.Default.CompressFormat(&buf, body, formats...)
 	if err != nil {
 		return nil, err
 	}
@@ -679,7 +679,7 @@ func (r *Request) doRequest( //nolint:funlen,maintidx
 	responseEncoding := rawResp.Header[httpheader.ContentEncoding]
 
 	if rawResp.Body != nil && len(responseEncoding) > 0 {
-		decompressedBody, err := gocompress.DefaultCompressor.Decompress(
+		decompressedBody, err := gocompress.Default.Decompress(
 			rawResp.Body,
 			responseEncoding[0],
 		)

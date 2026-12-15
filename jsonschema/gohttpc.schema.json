@@ -90,19 +90,43 @@
       "pattern": "^((([0-9]+h)?([0-9]+m)?([0-9]+s))|(([0-9]+h)?([0-9]+m))|([0-9]+h))$",
       "description": "Duration string"
     },
+    "EnvAny": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either an arbitrary value literal value or an environment variable reference."
+    },
     "EnvBool": {
       "anyOf": [
         {
           "required": [
             "value"
-          ],
-          "title": "value"
+          ]
         },
         {
           "required": [
             "env"
-          ],
-          "title": "env"
+          ]
         }
       ],
       "properties": {
@@ -116,21 +140,352 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "description": "Either a boolean literal value or an environment variable reference."
+    },
+    "EnvBoolSlice": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "items": {
+            "type": "boolean"
+          },
+          "type": "array",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a boolean slice literal value or an environment variable reference."
+    },
+    "EnvDuration": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "anyOf": [
+            {
+              "type": "string",
+              "pattern": "^[-+]?(0|((\\d+(\\.\\d*)?|\\.\\d+)(ns|us|µs|μs|ms|s|m|h))+)$",
+              "description": "Duration string, e.g. 300ms, 1.5h or 2h45m. Valid units are ns, us, ms, s, m, h"
+            },
+            {
+              "type": "integer",
+              "description": "Duration in nanoseconds"
+            }
+          ],
+          "description": "Default literal value if the env is empty",
+          "examples": [
+            "30s",
+            "1m30s",
+            "2h45m"
+          ]
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a duration literal value or an environment variable reference."
+    },
+    "EnvFloat": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "type": "number",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a floating-point number literal value or an environment variable reference."
+    },
+    "EnvFloatSlice": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "items": {
+            "type": "number"
+          },
+          "type": "array",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a floating-point number slice literal value or an environment variable reference."
+    },
+    "EnvInt": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "type": "integer",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either an integer literal value or an environment variable reference."
+    },
+    "EnvIntSlice": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "items": {
+            "type": "integer"
+          },
+          "type": "array",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either an integer slice literal value or an environment variable reference."
+    },
+    "EnvJSON": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a JSON value literal value or an environment variable reference."
+    },
+    "EnvMapBool": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "additionalProperties": {
+            "type": "boolean"
+          },
+          "type": "object",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a boolean map literal value or an environment variable reference."
+    },
+    "EnvMapFloat": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "additionalProperties": {
+            "type": "number"
+          },
+          "type": "object",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a floating-point number map literal value or an environment variable reference."
+    },
+    "EnvMapInt": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "type": "object",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either an integer map literal value or an environment variable reference."
+    },
+    "EnvMapString": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "type": "object",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a string map literal value or an environment variable reference."
     },
     "EnvString": {
       "anyOf": [
         {
           "required": [
             "value"
-          ],
-          "title": "value"
+          ]
         },
         {
           "required": [
             "env"
-          ],
-          "title": "env"
+          ]
         }
       ],
       "properties": {
@@ -144,7 +499,66 @@
         }
       },
       "additionalProperties": false,
-      "type": "object"
+      "type": "object",
+      "description": "Either a string literal value or an environment variable reference."
+    },
+    "EnvStringSlice": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "items": {
+            "type": "string"
+          },
+          "type": "array",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a string slice literal value or an environment variable reference."
+    },
+    "EnvUUID": {
+      "anyOf": [
+        {
+          "required": [
+            "value"
+          ]
+        },
+        {
+          "required": [
+            "env"
+          ]
+        }
+      ],
+      "properties": {
+        "value": {
+          "type": "string",
+          "format": "uuid",
+          "description": "Default literal value if the env is empty"
+        },
+        "env": {
+          "type": "string",
+          "description": "Environment variable to be evaluated"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "description": "Either a UUID literal value or an environment variable reference."
     },
     "HTTPAuthConfig": {
       "properties": {
@@ -558,6 +972,34 @@
         "clientCredentials"
       ],
       "description": "OAuth2Flows contain configuration information for the flow types supported."
+    },
+    "ParseEnvError": {
+      "properties": {
+        "code": {
+          "type": "string",
+          "enum": [
+            "EmptyEnv",
+            "EmptyVar",
+            "ParseEnvFailed"
+          ],
+          "description": "Error code"
+        },
+        "detail": {
+          "type": "string",
+          "description": "Error detail"
+        },
+        "hint": {
+          "type": "string",
+          "description": "Hint to fix the error, e.g. the index of the slice item or the key of the map item"
+        }
+      },
+      "additionalProperties": false,
+      "type": "object",
+      "required": [
+        "code",
+        "detail"
+      ],
+      "description": "Detailed error of parsing an environment variable."
     },
     "TLSClientCertificate": {
       "properties": {
