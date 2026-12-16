@@ -18,7 +18,6 @@ import (
 	"context"
 	"io"
 	"log/slog"
-	"maps"
 	"net/http"
 	"time"
 	"uuid"
@@ -79,6 +78,9 @@ type Request struct {
 	header        http.Header
 	retryAttempts int
 	options       *RequestOptions
+	// bodyConsumed is true if an execution has read the body.
+	// The request cannot be executed again until a new body is set.
+	bodyConsumed bool
 }
 
 // NewRequest creates a raw request without client options.
@@ -113,9 +115,8 @@ func (r *Request) Header() http.Header {
 func (r *Request) Clone() *Request {
 	newRequest := *r
 
-	if newRequest.header != nil {
-		newRequest.header = maps.Clone(r.header)
-	}
+	// Copy the values too, so that changing a value of one request does not change the other.
+	newRequest.header = r.header.Clone()
 
 	return &newRequest
 }
@@ -156,8 +157,10 @@ func (r *Request) Body() io.Reader {
 }
 
 // SetBody sets the request body.
+// A request with a body can be executed once. Set the body again to execute it again.
 func (r *Request) SetBody(body io.Reader) {
 	r.body = body
+	r.bodyConsumed = false
 }
 
 // Retry returns the retry policy.

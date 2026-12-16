@@ -47,6 +47,11 @@ func (r *Request) Execute( //nolint:funlen
 		return nil, ErrRequestMethodRequired
 	}
 
+	// The body was read by the previous execution. Do not send the request again without it.
+	if r.bodyConsumed {
+		return nil, ErrRequestAlreadyExecuted
+	}
+
 	r.retryAttempts = 0
 	startTime := time.Now()
 	logger := r.getLogger(ctx)
@@ -135,7 +140,9 @@ func (r *Request) Execute( //nolint:funlen
 	}
 
 	if cancel != nil {
-		if resp != nil && resp.Body != nil {
+		// When an error is returned, the response body was already read into the error and closed,
+		// and callers often do not close the response. Cancel the context now instead.
+		if err == nil && resp != nil && resp.Body != nil {
 			resp.Body = &responseBodyWithCancel{
 				ReadCloser: resp.Body,
 				cancel:     cancel,
@@ -302,14 +309,14 @@ func (r *Request) logExecution( //nolint:gocognit,funlen,maintidx,cyclop
 			)
 		}
 
-		contentTypes := r.Header()[httpheader.ContentType]
 		statusCodeAttr := semconv.HTTPResponseStatusCode(resp.StatusCode)
 
 		span.SetAttributes(statusCodeAttr)
 
-		if resp.Body != nil && isDebug &&
-			len(contentTypes) > 0 &&
-			otelutils.IsContentTypeDebuggable(contentTypes[0]) {
+		// When the request failed, the body was already read into the error and closed.
+		// Streaming responses are not read, so that the caller still receives events as they arrive.
+		if err == nil && resp.Body != nil && isDebug &&
+			isResponseBodyDebuggable(resp.Header.Get(httpheader.ContentType)) {
 			body, readErr := io.ReadAll(resp.Body)
 
 			goutils.CatchWarnErrorFunc(resp.Body.Close)
@@ -435,6 +442,7 @@ func (r *Request) executeWithRetries(
 func (r *Request) compressBody(logger *slog.Logger) (io.Reader, error) {
 	body := r.body
 	r.body = nil
+	r.bodyConsumed = body != nil
 
 	// Optimization: check r.header directly to avoid initialization if no headers were set
 	if body == nil || len(r.header) == 0 {
@@ -696,6 +704,12 @@ func (r *Request) doRequest( //nolint:funlen,maintidx
 		}
 
 		rawResp.Body = decompressedBody
+		// The headers described the encoded body. Remove them as the transport does
+		// when it decompresses the body itself.
+		rawResp.Header.Del(httpheader.ContentEncoding)
+		rawResp.Header.Del(httpheader.ContentLength)
+		rawResp.ContentLength = -1
+		rawResp.Uncompressed = true
 	}
 
 	if rawResp.StatusCode >= http.StatusBadRequest {
