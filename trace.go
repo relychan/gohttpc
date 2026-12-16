@@ -25,8 +25,10 @@ import (
 	"net/url"
 	"runtime/debug"
 	"strconv"
+	"sync"
 	"time"
 
+	"github.com/hasura/gotel/otelutils"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -113,9 +115,17 @@ func (sct *simpleClientTrace) EndSpan(
 type clientTrace struct {
 	trace.Span
 
+	logger *slog.Logger
+
+	// lock guards the fields below. The httptrace hooks may run on other goroutines,
+	// for example while dialing or reading the response, and a background dial may
+	// still call them after the request has finished.
+	lock                 sync.Mutex
 	metricAttrs          []attribute.KeyValue
-	logger               *slog.Logger
 	startTime            time.Time
+	dnsStart             time.Time
+	dnsDone              time.Time
+	tlsHandshakeStart    time.Time
 	getConn              time.Time
 	gotConn              time.Time
 	gotFirstResponseByte time.Time
@@ -146,25 +156,38 @@ func startClientTrace(
 
 // SetMetricAttributes sets common attributes for metrics.
 func (t *clientTrace) SetMetricAttributes(attrs []attribute.KeyValue) {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+
 	t.metricAttrs = attrs
 }
 
 // StartTime returns the start time.
 func (t *clientTrace) StartTime() time.Time {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+
 	return t.startTime
 }
 
 // EndSpan ends the tracer and record metrics.
 func (t *clientTrace) EndSpan(ctx context.Context, options ...trace.SpanEndOption) time.Duration {
-	requestStartTime := t.StartTime()
 	endTime := time.Now()
+
+	t.lock.Lock()
+	requestStartTime := t.startTime
+	getConn := t.getConn
+	gotConn := t.gotConn
+	gotFirstResponseByte := t.gotFirstResponseByte
+	metricAttrSet := metric.WithAttributeSet(attribute.NewSet(t.metricAttrs...))
+	t.lock.Unlock()
+
 	span := t.Span
 	totalTime := endTime.Sub(requestStartTime)
-	metricAttrSet := metric.WithAttributeSet(attribute.NewSet(t.metricAttrs...))
 
-	if t.gotFirstResponseByte.IsZero() {
-		if !t.gotConn.IsZero() {
-			requestStartTime = t.getConn
+	if gotFirstResponseByte.IsZero() {
+		if !gotConn.IsZero() {
+			requestStartTime = getConn
 		}
 
 		GetHTTPClientMetrics().ServerDuration.Record(
@@ -173,7 +196,7 @@ func (t *clientTrace) EndSpan(ctx context.Context, options ...trace.SpanEndOptio
 			metricAttrSet,
 		)
 	} else {
-		responseTime := endTime.Sub(t.gotFirstResponseByte)
+		responseTime := endTime.Sub(gotFirstResponseByte)
 		span.SetAttributes(
 			attribute.Float64(
 				"http.stats.response_time_ms",
@@ -189,17 +212,29 @@ func (t *clientTrace) EndSpan(ctx context.Context, options ...trace.SpanEndOptio
 
 // RemoteAddress returns the remote address if exists.
 func (t *clientTrace) RemoteAddress() string {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+
 	return t.remoteAddr
+}
+
+// getMetricAttributeSet returns the metric attributes as an option.
+func (t *clientTrace) getMetricAttributeSet() metric.MeasurementOption {
+	t.lock.Lock()
+	defer t.lock.Unlock()
+
+	return metric.WithAttributeSet(attribute.NewSet(t.metricAttrs...))
 }
 
 func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 	ctx context.Context,
 ) context.Context {
+	t.lock.Lock()
 	t.startTime = time.Now()
+	t.lock.Unlock()
+
 	isTraceLogLevelEnabled := t.logger.Enabled(ctx, LogLevelTrace)
 	metrics := GetHTTPClientMetrics()
-
-	var dnsStart, dnsDone, tlsHandshakeStart time.Time
 
 	ct := &httptrace.ClientTrace{
 		DNSStart: func(info httptrace.DNSStartInfo) {
@@ -214,22 +249,32 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 
 			// Calculate the total time accordingly when connection is reused,
 			// and DNS start and get conn time may be zero if the request is invalid.
+			now := time.Now()
+
+			t.lock.Lock()
 			t.host = info.Host
-			dnsStart := time.Now()
-			t.startTime = dnsStart
+			t.dnsStart = now
+			t.startTime = now
+			t.lock.Unlock()
 		},
 		DNSDone: func(info httptrace.DNSDoneInfo) {
 			if isTraceLogLevelEnabled {
 				t.logger.LogAttrs(ctx, LogLevelTrace, "DNSDone", slog.Any("info", info))
 			}
 
-			dnsDone = time.Now()
+			now := time.Now()
+
+			t.lock.Lock()
+			t.dnsDone = now
+			dnsStart := t.dnsStart
+			host := t.host
+			t.lock.Unlock()
 
 			if dnsStart.IsZero() {
 				return
 			}
 
-			dnsLookupDuration := time.Since(dnsStart)
+			dnsLookupDuration := now.Sub(dnsStart)
 
 			t.SetAttributes(
 				attribute.Float64(
@@ -239,7 +284,7 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 			)
 
 			metricAttrs := []attribute.KeyValue{
-				semconv.DNSQuestionName(t.host),
+				semconv.DNSQuestionName(host),
 			}
 
 			if info.Err != nil {
@@ -266,12 +311,15 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 				)
 			}
 
-			if dnsDone.IsZero() {
-				dnsDone = time.Now()
+			t.lock.Lock()
+			defer t.lock.Unlock()
+
+			if t.dnsDone.IsZero() {
+				t.dnsDone = time.Now()
 			}
 
-			if dnsStart.IsZero() {
-				dnsStart = dnsDone
+			if t.dnsStart.IsZero() {
+				t.dnsStart = t.dnsDone
 			}
 		},
 		ConnectDone: func(network, addr string, err error) {
@@ -285,6 +333,10 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 					slog.Any("error", err),
 				)
 			}
+
+			t.lock.Lock()
+			dnsDone := t.dnsDone
+			t.lock.Unlock()
 
 			tcpConnTime := time.Since(dnsDone)
 
@@ -305,15 +357,13 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 				)
 			}
 
-			t.getConn = time.Now()
+			now := time.Now()
+
+			t.lock.Lock()
+			t.getConn = now
+			t.lock.Unlock()
 		},
 		GotConn: func(ci httptrace.GotConnInfo) {
-			if ci.Reused {
-				// Calculate the total time accordingly when connection is reused,
-				// and DNS start and get conn time may be zero if the request is invalid.
-				t.startTime = t.getConn
-			}
-
 			if isTraceLogLevelEnabled {
 				t.logger.LogAttrs(ctx, LogLevelTrace, "GotConn",
 					slog.String("idleTime", ci.IdleTime.String()),
@@ -322,16 +372,27 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 				)
 			}
 
-			t.gotConn = time.Now()
-			t.remoteAddr = ci.Conn.RemoteAddr().String()
+			now := time.Now()
 
-			connTime := time.Since(t.getConn)
+			t.lock.Lock()
+
+			if ci.Reused {
+				// Calculate the total time accordingly when connection is reused,
+				// and DNS start and get conn time may be zero if the request is invalid.
+				t.startTime = t.getConn
+			}
+
+			t.gotConn = now
+			t.remoteAddr = ci.Conn.RemoteAddr().String()
+			connTime := now.Sub(t.getConn)
+
+			t.lock.Unlock()
 
 			if ci.WasIdle {
 				metrics.IdleConnectionDuration.Record(
 					ctx,
 					ci.IdleTime.Seconds(),
-					metric.WithAttributeSet(attribute.NewSet(t.metricAttrs...)),
+					t.getMetricAttributeSet(),
 				)
 				t.SetAttributes(
 					attribute.Float64(
@@ -355,14 +416,19 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 				t.logger.LogAttrs(ctx, LogLevelTrace, "GotFirstResponseByte")
 			}
 
-			t.gotFirstResponseByte = time.Now()
+			now := time.Now()
 
-			if !t.gotConn.IsZero() {
-				serverTime := t.gotFirstResponseByte.Sub(t.gotConn)
+			t.lock.Lock()
+			t.gotFirstResponseByte = now
+			gotConn := t.gotConn
+			t.lock.Unlock()
+
+			if !gotConn.IsZero() {
+				serverTime := now.Sub(gotConn)
 				metrics.ServerDuration.Record(
 					ctx,
 					serverTime.Seconds(),
-					metric.WithAttributeSet(attribute.NewSet(t.metricAttrs...)),
+					t.getMetricAttributeSet(),
 				)
 				t.SetAttributes(
 					attribute.Float64(
@@ -377,7 +443,11 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 				t.logger.LogAttrs(ctx, LogLevelTrace, "TLSHandshakeStart")
 			}
 
-			tlsHandshakeStart = time.Now()
+			now := time.Now()
+
+			t.lock.Lock()
+			t.tlsHandshakeStart = now
+			t.lock.Unlock()
 		},
 		TLSHandshakeDone: func(connState tls.ConnectionState, err error) {
 			if isTraceLogLevelEnabled {
@@ -390,6 +460,10 @@ func (t *clientTrace) createContext( //nolint:gocognit,funlen,maintidx
 					slog.Any("error", err),
 				)
 			}
+
+			t.lock.Lock()
+			tlsHandshakeStart := t.tlsHandshakeStart
+			t.lock.Unlock()
 
 			if tlsHandshakeStart.IsZero() {
 				return
@@ -459,15 +533,22 @@ func newNetworkProtocolVersion(protoMajor, protoMinor int) attribute.KeyValue {
 	)
 }
 
+// addRequestMetricAttributes adds the server and request attributes of the endpoint.
+// The server.address attribute is the host name without the port, as the port is in server.port.
 func addRequestMetricAttributes(
 	attrs []attribute.KeyValue,
 	method string,
 	endpoint *url.URL,
-	port int,
 ) []attribute.KeyValue {
+	_, port, _ := otelutils.SplitHostPort(endpoint.Host, endpoint.Scheme)
+
+	attrs = append(attrs, semconv.ServerAddress(endpoint.Hostname()))
+
+	if port > 0 {
+		attrs = append(attrs, semconv.ServerPort(port))
+	}
+
 	return append(attrs,
-		semconv.ServerAddress(endpoint.Host),
-		semconv.ServerPort(port),
 		semconv.URLScheme(endpoint.Scheme),
 		httpRequestMethodAttr(method),
 	)
