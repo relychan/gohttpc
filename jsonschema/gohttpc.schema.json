@@ -802,6 +802,10 @@
         "jitterFactor": {
           "type": "number",
           "description": "For each retry delay, a random portion of the delay multiplied by the jitterFactor will be added or subtracted to the delay.\nFor example: a retry delay of 100 milliseconds and a jitterFactor of .25 will result in a random retry delay between 75 and 125 milliseconds.\nReplaces any previously configured jitter duration."
+        },
+        "retryNonIdempotent": {
+          "type": "boolean",
+          "description": "Also retry requests with non-idempotent methods, such as POST and PATCH.\nBy default, only requests with idempotent methods (GET, HEAD, OPTIONS, TRACE, PUT and DELETE)\nor with an Idempotency-Key header are retried, because the server may have processed a failed request."
         }
       },
       "additionalProperties": false,

@@ -128,7 +128,7 @@ func (r *Request) Execute( //nolint:funlen
 		spanContext, cancel = context.WithTimeout(spanContext, timeout)
 	}
 
-	if r.getRetryPolicy() == nil {
+	if r.getRetryPolicy() == nil || !r.isRetryable() {
 		resp, err = r.doRequest(spanContext, client, endpoint, body, logger)
 	} else {
 		resp, err = r.executeWithRetries(spanContext, client, endpoint, body, logger)
@@ -434,7 +434,8 @@ func (r *Request) executeWithRetries(
 		return resp, err
 	}
 
-	return failsafe.With(r.getRetryPolicy()).Get(operation)
+	// The context stops the retries and interrupts the delay between attempts when it is canceled.
+	return failsafe.With(r.getRetryPolicy()).WithContext(ctx).Get(operation)
 }
 
 func (r *Request) compressBody(logger *slog.Logger) (io.Reader, error) {

@@ -46,7 +46,11 @@ type RequestOptions struct {
 	// the Content-Encoding header. Create it with [gocompress.WithMaxDecompressedSize] to
 	// protect the client from decompression bombs. If nil, [gocompress.Default] is used,
 	// which has no size limit.
-	Compressors               *gocompress.Compressors
+	Compressors *gocompress.Compressors
+	// RetryNonIdempotent enables retries of requests with non-idempotent methods, such as POST and PATCH.
+	// By default, only requests with idempotent methods (GET, HEAD, OPTIONS, TRACE, PUT and DELETE)
+	// or with an Idempotency-Key or X-Idempotency-Key header are retried.
+	RetryNonIdempotent        bool
 	TraceHighCardinalityPath  bool
 	MetricHighCardinalityPath bool
 	ClientTraceEnabled        bool
@@ -161,6 +165,14 @@ func WithCustomAttributesFunc(fn CustomAttributesFunc) ClientOption {
 func WithRetry(retry retrypolicy.RetryPolicy[*http.Response]) ClientOption {
 	return func(co *ClientOptions) {
 		co.Retry = retry
+	}
+}
+
+// WithRetryNonIdempotent creates an option to enable retries of requests with non-idempotent methods,
+// such as POST and PATCH. Enable it only if the server handles repeated requests safely.
+func WithRetryNonIdempotent(enabled bool) ClientOption {
+	return func(co *ClientOptions) {
+		co.RetryNonIdempotent = enabled
 	}
 }
 
