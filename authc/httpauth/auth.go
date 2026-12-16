@@ -37,6 +37,14 @@ func NewHTTPCredential(
 	config *HTTPAuthConfig,
 	options *authscheme.HTTPClientAuthenticatorOptions,
 ) (*HTTPCredential, error) {
+	if config == nil {
+		return nil, authscheme.ErrAuthConfigRequired
+	}
+
+	if !config.TokenLocation.In.IsValid() {
+		return nil, authscheme.ErrInvalidAuthLocation
+	}
+
 	header := strings.TrimSpace(config.TokenLocation.Name)
 	if header == "" {
 		header = httpheader.Authorization

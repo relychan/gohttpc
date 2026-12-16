@@ -15,6 +15,7 @@
 package oauth2scheme
 
 import (
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -57,6 +58,111 @@ func TestNewOAuth2Credential(t *testing.T) {
 
 		if goutils.EqualPtr(cred, nil) {
 			t.Errorf("expected not equal, got 'true'")
+		}
+	})
+
+	t.Run("returns errors instead of panicking on missing fields", func(t *testing.T) {
+		testCases := []struct {
+			name     string
+			config   *OAuth2Config
+			expected error
+		}{
+			{
+				name:     "nil config",
+				config:   nil,
+				expected: authscheme.ErrAuthConfigRequired,
+			},
+			{
+				name:     "empty flows",
+				config:   NewOAuth2Config(OAuth2Flows{}),
+				expected: ErrTokenURLRequired,
+			},
+			{
+				name: "nil client id",
+				config: NewOAuth2Config(OAuth2Flows{
+					ClientCredentials: ClientCredentialsOAuthFlow{
+						TokenURL:     ptrEnvString("https://example.com/token"),
+						ClientSecret: ptrEnvString("client-secret"),
+					},
+				}),
+				expected: ErrClientIDRequired,
+			},
+			{
+				name: "nil client secret",
+				config: NewOAuth2Config(OAuth2Flows{
+					ClientCredentials: ClientCredentialsOAuthFlow{
+						TokenURL: ptrEnvString("https://example.com/token"),
+						ClientID: ptrEnvString("client-id"),
+					},
+				}),
+				expected: ErrClientSecretRequired,
+			},
+		}
+
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				_, err := NewOAuth2Credential(tc.config, nil)
+				if !errors.Is(err, tc.expected) {
+					t.Errorf("expected error %v, got: %v", tc.expected, err)
+				}
+			})
+		}
+	})
+}
+
+func TestOAuth2Credential_AuthenticateLocations(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"access_token":"test-token","token_type":"Bearer","expires_in":3600}`))
+	}))
+	defer server.Close()
+
+	newCredential := func(t *testing.T, location authscheme.TokenLocation) *OAuth2Credential {
+		t.Helper()
+
+		config := NewOAuth2Config(OAuth2Flows{
+			ClientCredentials: ClientCredentialsOAuthFlow{
+				TokenURL:     ptrEnvString(server.URL),
+				ClientID:     ptrEnvString("client-id"),
+				ClientSecret: ptrEnvString("client-secret"),
+			},
+		})
+		config.TokenLocation = &location
+
+		cred, err := NewOAuth2Credential(config, nil)
+		if err != nil {
+			t.Fatalf("expected nil error, got: %s", err)
+		}
+
+		return cred
+	}
+
+	t.Run("query", func(t *testing.T) {
+		cred := newCredential(t, authscheme.TokenLocation{In: authscheme.InQuery, Name: "access_token"})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost", nil)
+
+		err := cred.Authenticate(req)
+		if err != nil {
+			t.Fatalf("expected nil error, got: %s", err)
+		}
+
+		if got := req.URL.Query().Get("access_token"); got != "test-token" {
+			t.Errorf("expected access_token=test-token, got: %q", got)
+		}
+	})
+
+	t.Run("cookie", func(t *testing.T) {
+		cred := newCredential(t, authscheme.TokenLocation{In: authscheme.InCookie, Name: "token"})
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://localhost", nil)
+
+		err := cred.Authenticate(req)
+		if err != nil {
+			t.Fatalf("expected nil error, got: %s", err)
+		}
+
+		cookie, err := req.Cookie("token")
+		if err != nil || cookie.Value != "test-token" {
+			t.Errorf("expected token cookie test-token, got: %v, %v", cookie, err)
 		}
 	})
 }

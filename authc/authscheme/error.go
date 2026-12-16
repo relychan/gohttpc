@@ -22,6 +22,9 @@ import (
 // ErrAuthCredentialEmpty occurs when the auth credential is empty.
 var ErrAuthCredentialEmpty = errors.New("the auth credential is empty")
 
+// ErrAuthConfigRequired occurs when the auth config is nil.
+var ErrAuthConfigRequired = errors.New("the auth config is required")
+
 var (
 	errUnmatchedSecurityScheme   = errors.New("client auth type does not match")
 	errRequiredSecurityField     = errors.New("required field")

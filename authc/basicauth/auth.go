@@ -19,7 +19,6 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/http"
-	"net/url"
 
 	"github.com/relychan/gohttpc/authc/authscheme"
 )
@@ -38,6 +37,10 @@ func NewBasicCredential(
 	config *BasicAuthConfig,
 	options *authscheme.HTTPClientAuthenticatorOptions,
 ) (*BasicCredential, error) {
+	if config == nil {
+		return nil, authscheme.ErrAuthConfigRequired
+	}
+
 	if options == nil {
 		options = authscheme.NewHTTPClientAuthenticatorOptions()
 	}
@@ -95,15 +98,8 @@ func (*BasicCredential) Close() error {
 
 func (bc *BasicCredential) inject(req *http.Request, user, password string) error {
 	if bc.header != "" {
-		var userInfo *url.Userinfo
-
-		if password != "" {
-			userInfo = url.UserPassword(user, password)
-		} else {
-			userInfo = url.User(user)
-		}
-
-		b64Value := base64.StdEncoding.EncodeToString([]byte(userInfo.String()))
+		// Encode the same way as [http.Request.SetBasicAuth] (RFC 7617), without URL escaping.
+		b64Value := base64.StdEncoding.EncodeToString([]byte(user + ":" + password))
 		req.Header.Set(bc.header, "Basic "+b64Value)
 	} else {
 		req.SetBasicAuth(user, password)

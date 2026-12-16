@@ -16,6 +16,7 @@ package basicauth
 
 import (
 	"encoding/base64"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -229,10 +230,46 @@ func TestBasicCredential_Authenticate(t *testing.T) {
 			t.Fatal("expected X-Custom-Auth header to be set")
 		}
 
-		// Verify the header format for username only
-		expectedAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("testuser"))
+		// RFC 7617 always separates the user-id and password with a colon, as SetBasicAuth does.
+		expectedAuth := "Basic " + base64.StdEncoding.EncodeToString([]byte("testuser:"))
 		if authHeader != expectedAuth {
 			t.Errorf("expected X-Custom-Auth header '%s', got '%s'", expectedAuth, authHeader)
+		}
+	})
+
+	t.Run("does not URL-escape special characters using custom header", func(t *testing.T) {
+		config := &BasicAuthConfig{
+			Type:     authscheme.BasicAuthScheme,
+			Header:   "X-Custom-Auth",
+			Username: new(goenvconf.NewEnvStringValue("user@example.com")),
+			Password: new(goenvconf.NewEnvStringValue("p@ss:w0rd! #%")),
+		}
+
+		cred, err := NewBasicCredential(config, authscheme.NewHTTPClientAuthenticatorOptions())
+		if err != nil {
+			t.Fatalf("failed to create credential: %v", err)
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
+
+		err = cred.Authenticate(req)
+		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+
+		// The custom header must carry the same value as the standard Authorization header.
+		expected := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
+		expected.SetBasicAuth("user@example.com", "p@ss:w0rd! #%")
+
+		if got, want := req.Header.Get("X-Custom-Auth"), expected.Header.Get("Authorization"); got != want {
+			t.Errorf("expected X-Custom-Auth header '%s', got '%s'", want, got)
+		}
+	})
+
+	t.Run("returns error for nil config", func(t *testing.T) {
+		_, err := NewBasicCredential(nil, nil)
+		if !errors.Is(err, authscheme.ErrAuthConfigRequired) {
+			t.Errorf("expected ErrAuthConfigRequired, got %v", err)
 		}
 	})
 
