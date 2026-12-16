@@ -27,7 +27,6 @@ import (
 
 	"github.com/failsafe-go/failsafe-go"
 	"github.com/hasura/gotel/otelutils"
-	"github.com/relychan/gocompress"
 	"github.com/relychan/goutils"
 	"github.com/relychan/goutils/httpheader"
 	"go.opentelemetry.io/otel"
@@ -68,7 +67,7 @@ func (r *Request) Execute( //nolint:funlen
 				slog.GroupAttrs(
 					"request",
 					slog.String("method", r.method),
-					slog.String("url", r.url),
+					slog.String("url", redactRawURL(r.url)),
 				),
 			)
 
@@ -87,7 +86,7 @@ func (r *Request) Execute( //nolint:funlen
 			slog.GroupAttrs(
 				"request",
 				slog.String("method", r.method),
-				slog.String("url", r.url),
+				slog.String("url", redactRawURL(r.url)),
 			),
 			slog.Float64("latency", time.Since(startTime).Seconds()),
 		)
@@ -210,7 +209,7 @@ func (r *Request) logExecution( //nolint:gocognit,funlen,maintidx,cyclop
 		}
 
 		endpoint = resp.Request.URL
-		requestURL = resp.Request.URL.String()
+		requestURL = redactURL(resp.Request.URL)
 
 		requestDurationAttrs = append(
 			requestDurationAttrs,
@@ -218,10 +217,10 @@ func (r *Request) logExecution( //nolint:gocognit,funlen,maintidx,cyclop
 			newNetworkProtocolVersion(resp.ProtoMajor, resp.ProtoMinor),
 		)
 	} else {
-		requestURL = r.url
+		requestURL = redactURL(endpoint)
 	}
 
-	span.SetAttributes(semconv.URLPath(requestURL))
+	span.SetAttributes(semconv.URLPath(endpoint.Path))
 
 	if endpoint.Host == "" {
 		_, port, _ := otelutils.SplitHostPort(
@@ -453,7 +452,7 @@ func (r *Request) compressBody(logger *slog.Logger) (io.Reader, error) {
 	}
 
 	// should ignore the compression if the encoding isn't supported.
-	formats, err := gocompress.DefaultCompressor.ParseSupportedEncoding(encoding[0])
+	formats, err := r.options.getCompressors().ParseContentEncoding(encoding[0])
 	if err != nil {
 		logger.Warn(err.Error())
 	}
@@ -466,7 +465,7 @@ func (r *Request) compressBody(logger *slog.Logger) (io.Reader, error) {
 
 	var buf bytes.Buffer
 
-	_, err = gocompress.DefaultCompressor.CompressFormat(&buf, body, formats...)
+	_, err = r.options.getCompressors().CompressFormat(&buf, body, formats...)
 	if err != nil {
 		return nil, err
 	}
@@ -517,7 +516,7 @@ func (r *Request) doRequest( //nolint:funlen,maintidx
 
 		span.SetAttributes(
 			httpRequestMethodAttr(r.method),
-			semconv.URLFull(r.url),
+			semconv.URLFull(redactRawURL(r.url)),
 		)
 
 		span.SetStatus(codes.Error, msg)
@@ -548,7 +547,7 @@ func (r *Request) doRequest( //nolint:funlen,maintidx
 	commonAttrs = addRequestMetricAttributes(commonAttrs, r.method, req.URL, port)
 
 	span.SetAttributes(commonAttrs...)
-	span.SetAttributes(semconv.URLFull(req.URL.String()))
+	span.SetAttributes(semconv.URLFull(redactURL(req.URL)))
 
 	activeRequestsAttrSet := metric.WithAttributeSet(attribute.NewSet(commonAttrs...))
 
@@ -679,7 +678,7 @@ func (r *Request) doRequest( //nolint:funlen,maintidx
 	responseEncoding := rawResp.Header[httpheader.ContentEncoding]
 
 	if rawResp.Body != nil && len(responseEncoding) > 0 {
-		decompressedBody, err := gocompress.DefaultCompressor.Decompress(
+		decompressedBody, err := r.options.getCompressors().Decompress(
 			rawResp.Body,
 			responseEncoding[0],
 		)
@@ -752,7 +751,7 @@ func (r *Request) logRequestAttempt(
 		otelutils.SetSpanHeaderMatrixAttributes(span, "http.request.header", requestHeaders)
 
 		requestLogAttrs := []slog.Attr{
-			slog.String("url", r.url),
+			slog.String("url", redactRawURL(r.url)),
 			slog.String("method", r.method),
 			otelutils.NewHeaderMatrixLogGroupAttrs("headers", requestHeaders),
 		}
@@ -783,4 +782,21 @@ func (r *Request) logRequestAttempt(
 	}
 
 	logger.Debug(message, logAttrs...)
+}
+
+// redactURL returns the URL as a string for logs and traces, with the password in the
+// user info and the values of sensitive query parameters, such as tokens and API keys, masked.
+func redactURL(u *url.URL) string {
+	return otelutils.RedactURL(u, otelutils.DefaultSensitiveQueryParams...)
+}
+
+// redactRawURL parses and redacts the raw URL. The whole URL is masked if it cannot be parsed,
+// because the sensitive parts cannot be found.
+func redactRawURL(rawURL string) string {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return otelutils.MaskString
+	}
+
+	return redactURL(u)
 }

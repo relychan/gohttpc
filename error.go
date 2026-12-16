@@ -19,7 +19,9 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"strings"
 
+	"github.com/hasura/gotel/otelutils"
 	"github.com/relychan/goutils"
 	"github.com/relychan/goutils/httpheader"
 )
@@ -35,18 +37,24 @@ var (
 	ErrRequestAlreadyExecuted = errors.New("request was already executed")
 )
 
+// maxErrorBodySize is the maximum number of bytes read from the body of an error response.
+const maxErrorBodySize = 1 << 20
+
 // httpErrorFromResponse creates an error from the HTTP response.
 func httpErrorFromResponse(resp *http.Response) *goutils.HTTPErrorWithExtensions {
 	if resp.Body == nil {
 		return httpErrorFromNoContentResponse(resp)
 	}
 
+	// Limit the body size, so that a large or malicious error response cannot exhaust the memory.
+	body := io.LimitReader(resp.Body, maxErrorBodySize)
+
 	contentTypes := resp.Header[httpheader.ContentType]
 
 	if len(contentTypes) > 0 && httpheader.IsContentTypeJSON(contentTypes[0]) {
 		var httpError goutils.HTTPErrorWithExtensions
 
-		err := json.NewDecoder(resp.Body).Decode(&httpError)
+		err := json.NewDecoder(body).Decode(&httpError)
 
 		goutils.CloseResponse(resp)
 
@@ -62,13 +70,18 @@ func httpErrorFromResponse(resp *http.Response) *goutils.HTTPErrorWithExtensions
 			httpError.Title = resp.Status
 		}
 
-		httpError.Extensions["headers"] = goutils.ExtractHeaders(resp.Header)
+		// A JSON null body or a null extensions field leaves the map nil.
+		if httpError.Extensions == nil {
+			httpError.Extensions = map[string]any{}
+		}
+
+		httpError.Extensions["headers"] = extractErrorHeaders(resp.Header)
 
 		return &httpError
 	}
 
 	result := httpErrorFromNoContentResponse(resp)
-	rawBody, readErr := io.ReadAll(resp.Body)
+	rawBody, readErr := io.ReadAll(body)
 
 	goutils.CatchWarnErrorFunc(resp.Body.Close)
 
@@ -86,7 +99,21 @@ func httpErrorFromNoContentResponse(resp *http.Response) *goutils.HTTPErrorWithE
 		Status: resp.StatusCode,
 		Title:  resp.Status,
 		Extensions: map[string]any{
-			"headers": goutils.ExtractHeaders(resp.Header),
+			"headers": extractErrorHeaders(resp.Header),
 		},
 	}
+}
+
+// extractErrorHeaders returns the response headers for errors, with the values of
+// sensitive headers, such as cookies and tokens, masked.
+func extractErrorHeaders(header http.Header) map[string]string {
+	result := goutils.ExtractHeaders(header)
+
+	for key := range result {
+		if otelutils.IsSensitiveHeader(strings.ToLower(key)) {
+			result[key] = otelutils.MaskString
+		}
+	}
+
+	return result
 }

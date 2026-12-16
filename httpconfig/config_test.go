@@ -501,3 +501,30 @@ func TestNewHTTPClientFromConfig(t *testing.T) {
 		}
 	})
 }
+
+func TestNewClientOptionsFromConfig_MaxDecompressedSize(t *testing.T) {
+	testCases := []struct {
+		name                string
+		maxDecompressedSize int64
+		expectCompressors   bool
+	}{
+		{name: "unset", maxDecompressedSize: 0, expectCompressors: false},
+		{name: "negative", maxDecompressedSize: -1, expectCompressors: false},
+		{name: "positive", maxDecompressedSize: 1024, expectCompressors: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			opts, err := NewClientOptionsFromConfig(&HTTPClientConfig{
+				MaxDecompressedSize: tc.maxDecompressedSize,
+			})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if got := opts.Compressors != nil; got != tc.expectCompressors {
+				t.Errorf("expected compressors to be set: %t, got: %t", tc.expectCompressors, got)
+			}
+		})
+	}
+}

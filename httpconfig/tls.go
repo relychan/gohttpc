@@ -57,6 +57,7 @@ var (
 	errUnsupportedTLSVersion  = errors.New("unsupported TLS version")
 	errUnsupportedCipherSuite = errors.New("invalid TLS cipher suite")
 	errTLSPEMAndFileEmpty     = errors.New("both PEM and file are empty")
+	errInvalidCACertificate   = errors.New("no valid PEM-encoded CA certificate found")
 )
 
 // TLSClientCertificate represents a cert and key pair certificate.
@@ -309,12 +310,11 @@ func loadTLSConfig(tlsConfig *TLSConfig) (*tls.Config, error) {
 	return result, addTLSCertificates(result, tlsConfig)
 }
 
+// loadSystemCACertPool returns the system CA pool if includeSystemCACertsPool is enabled, or nil.
+// A nil pool makes crypto/tls verify server certificates against the system CAs, unless
+// custom CAs are added later. In that case only the custom CAs are trusted.
 func loadSystemCACertPool(tlsConfig *TLSConfig) (*x509.CertPool, error) {
-	// There is no need to load the System Certs for RootCAs because
-	// if the value is nil, it will default to checking against th System Certs.
 	var err error
-
-	var certPool *x509.CertPool
 
 	var includeSystemCACertsPool bool
 
@@ -325,22 +325,20 @@ func loadSystemCACertPool(tlsConfig *TLSConfig) (*x509.CertPool, error) {
 		}
 	}
 
-	if includeSystemCACertsPool {
-		scp, err := systemCertPool()
-		if err != nil {
-			return nil, err
-		}
-
-		if scp != nil {
-			certPool = scp
-		}
+	if !includeSystemCACertsPool {
+		return nil, nil //nolint:nilnil // a nil pool means that the system CAs are used.
 	}
 
-	if certPool == nil {
-		certPool = x509.NewCertPool()
+	scp, err := systemCertPool()
+	if err != nil {
+		return nil, err
 	}
 
-	return certPool, nil
+	if scp == nil {
+		return x509.NewCertPool(), nil
+	}
+
+	return scp, nil
 }
 
 func convertCipherSuites(cipherSuites []string) ([]uint16, error) {
@@ -369,21 +367,25 @@ func convertCipherSuites(cipherSuites []string) ([]uint16, error) {
 }
 
 func addTLSCertificates(tlsc *tls.Config, tlsConf *TLSConfig) error {
-	err := addTLSCertPoolCAs(tlsc.RootCAs, tlsConf.RootCAPem, tlsConf.RootCAFile)
+	err := addTLSCertPoolCAs(tlsc, tlsConf.RootCAPem, tlsConf.RootCAFile)
 	if err != nil {
 		return fmt.Errorf("RootCAs: %w", err)
 	}
 
-	err = addTLSCertPoolCAs(tlsc.ClientCAs, tlsConf.CAPem, tlsConf.CAFile)
+	// On a client, caPem and caFile verify the server certificate, the same as rootCAPem and rootCAFile.
+	// tls.Config.ClientCAs is only used by servers.
+	err = addTLSCertPoolCAs(tlsc, tlsConf.CAPem, tlsConf.CAFile)
 	if err != nil {
-		return fmt.Errorf("ClientCAs: %w", err)
+		return fmt.Errorf("CAs: %w", err)
 	}
 
 	return addTLSClientCertificates(tlsc, tlsConf.Certificates)
 }
 
+// addTLSCertPoolCAs adds CA certificates to the RootCAs pool of the TLS config.
+// The pool is created if it is nil, so that only the configured CAs are trusted.
 func addTLSCertPoolCAs(
-	certPool *x509.CertPool,
+	tlsc *tls.Config,
 	caPEMs []goenvconf.EnvString,
 	caFiles []goenvconf.EnvString,
 ) error {
@@ -399,7 +401,10 @@ func addTLSCertPoolCAs(
 			continue
 		}
 
-		certPool.AppendCertsFromPEM(certBytes)
+		err = appendCACertificates(tlsc, certBytes)
+		if err != nil {
+			return fmt.Errorf("root certificate string at %d: %w", i, err)
+		}
 	}
 
 	for i, certEnv := range caFiles {
@@ -419,7 +424,22 @@ func addTLSCertPoolCAs(
 			return fmt.Errorf("failed to read certificate file at %d: %w", i, err)
 		}
 
-		certPool.AppendCertsFromPEM(certData)
+		err = appendCACertificates(tlsc, certData)
+		if err != nil {
+			return fmt.Errorf("certificate file at %d: %w", i, err)
+		}
+	}
+
+	return nil
+}
+
+func appendCACertificates(tlsc *tls.Config, pemCerts []byte) error {
+	if tlsc.RootCAs == nil {
+		tlsc.RootCAs = x509.NewCertPool()
+	}
+
+	if !tlsc.RootCAs.AppendCertsFromPEM(pemCerts) {
+		return errInvalidCACertificate
 	}
 
 	return nil
