@@ -16,16 +16,17 @@ package httpconfig
 
 import (
 	"context"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
-	"github.com/failsafe-go/failsafe-go/failsafehttp"
+	"github.com/failsafe-go/failsafe-go"
 	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/relychan/goutils"
 )
@@ -38,6 +39,10 @@ var (
 )
 
 var stoppedAfterRedirects = regexp.MustCompile(`stopped after \d+ redirects\z`)
+
+// defaultMaxRetryAfter is the maximum delay requested by a Retry-After header that is
+// honored when maxDelay is not configured.
+const defaultMaxRetryAfter = time.Minute
 
 // HTTPRetryConfig represents retry policy settings.
 type HTTPRetryConfig struct {
@@ -62,6 +67,10 @@ type HTTPRetryConfig struct {
 	// For example: a retry delay of 100 milliseconds and a jitterFactor of .25 will result in a random retry delay between 75 and 125 milliseconds.
 	// Replaces any previously configured jitter duration.
 	JitterFactor *float64 `json:"jitterFactor,omitempty" mapstructure:"jitterFactor" yaml:"jitterFactor,omitempty"`
+	// Also retry requests with non-idempotent methods, such as POST and PATCH.
+	// By default, only requests with idempotent methods (GET, HEAD, OPTIONS, TRACE, PUT and DELETE)
+	// or with an Idempotency-Key header are retried, because the server may have processed a failed request.
+	RetryNonIdempotent bool `json:"retryNonIdempotent,omitempty" mapstructure:"retryNonIdempotent" yaml:"retryNonIdempotent,omitempty"`
 }
 
 // IsZero if the current instance is empty.
@@ -72,7 +81,8 @@ func (rs HTTPRetryConfig) IsZero() bool {
 		len(rs.HTTPStatus) == 0 &&
 		rs.Multiplier == nil &&
 		rs.Jitter == nil &&
-		rs.JitterFactor == nil
+		rs.JitterFactor == nil &&
+		!rs.RetryNonIdempotent
 }
 
 // Equal checks if this instance equals the target.
@@ -83,7 +93,8 @@ func (rs HTTPRetryConfig) Equal(target HTTPRetryConfig) bool {
 		goutils.EqualComparablePtr(rs.Jitter, target.Jitter) &&
 		goutils.EqualComparablePtr(rs.JitterFactor, target.JitterFactor) &&
 		goutils.EqualSliceSorted(rs.HTTPStatus, target.HTTPStatus) &&
-		rs.MaxAttempts == target.MaxAttempts
+		rs.MaxAttempts == target.MaxAttempts &&
+		rs.RetryNonIdempotent == target.RetryNonIdempotent
 }
 
 // ToRetryPolicy validates and create the retry policy.
@@ -158,10 +169,22 @@ func (rs HTTPRetryConfig) ToRetryPolicy() ( //nolint:funlen
 		)
 	}
 
+	maxRetryAfter := defaultMaxRetryAfter
+	if maxDelay > 0 {
+		maxRetryAfter = time.Duration(maxDelay) * time.Millisecond
+	}
+
 	builder = builder.
 		HandleIf(retryHandleFunc(rs.HTTPStatus)).
 		AbortOnErrors(context.Canceled, context.DeadlineExceeded).
-		WithDelayFunc(failsafehttp.DelayFunc)
+		// Stop retrying if the server asks to wait longer than the maximum delay,
+		// instead of sending a request that the server will likely reject again.
+		AbortIf(func(resp *http.Response, _ error) bool {
+			delay, ok := getRetryAfter(resp)
+
+			return ok && delay > maxRetryAfter
+		}).
+		WithDelayFunc(retryAfterDelayFunc)
 
 	return builder.Build(), nil
 }
@@ -179,12 +202,9 @@ func retryHandleFunc(httpStatus []int) func(resp *http.Response, err error) bool
 				return false
 			}
 
-			if urlError, ok := errors.AsType[*url.Error](err); ok {
-				var uae x509.UnknownAuthorityError
-				// Do not retry on unknown authority errors
-				if errors.Is(urlError.Err, &uae) {
-					return false
-				}
+			// Do not retry if the server certificate cannot be verified.
+			if isCertificateVerificationError(err) {
+				return false
 			}
 			// Retry on all other url errors
 			return true
@@ -208,4 +228,56 @@ func retryHandleFunc(httpStatus []int) func(resp *http.Response, err error) bool
 
 		return false
 	}
+}
+
+// isCertificateVerificationError checks if the error occurs because the server certificate cannot be verified,
+// such as an unknown authority, an expired certificate or a host name mismatch. Retrying does not fix these errors.
+func isCertificateVerificationError(err error) bool {
+	if _, ok := errors.AsType[*tls.CertificateVerificationError](err); ok {
+		return true
+	}
+
+	if _, ok := errors.AsType[x509.UnknownAuthorityError](err); ok {
+		return true
+	}
+
+	if _, ok := errors.AsType[x509.HostnameError](err); ok {
+		return true
+	}
+
+	_, ok := errors.AsType[x509.CertificateInvalidError](err)
+
+	return ok
+}
+
+// retryAfterDelayFunc delays the next attempt according to the Retry-After header of the last response.
+// It returns -1 to use the delay of the retry policy if the header is absent.
+func retryAfterDelayFunc(exec failsafe.ExecutionAttempt[*http.Response]) time.Duration {
+	delay, ok := getRetryAfter(exec.LastResult())
+	if !ok {
+		return -1
+	}
+
+	return delay
+}
+
+// getRetryAfter returns the delay in seconds of the Retry-After header from
+// a 429 Too Many Requests or 503 Service Unavailable response.
+func getRetryAfter(resp *http.Response) (time.Duration, bool) {
+	if resp == nil ||
+		(resp.StatusCode != http.StatusTooManyRequests && resp.StatusCode != http.StatusServiceUnavailable) {
+		return 0, false
+	}
+
+	header := resp.Header.Get("Retry-After")
+	if header == "" {
+		return 0, false
+	}
+
+	seconds, err := strconv.Atoi(strings.TrimSpace(header))
+	if err != nil || seconds < 0 {
+		return 0, false
+	}
+
+	return time.Duration(seconds) * time.Second, true
 }

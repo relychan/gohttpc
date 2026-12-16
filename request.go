@@ -202,6 +202,28 @@ func (r *Request) getRetryPolicy() retrypolicy.RetryPolicy[*http.Response] {
 	return r.options.Retry
 }
 
+// isRetryable checks if the request can be sent again after a failure.
+// Requests with non-idempotent methods, such as POST, are retried only if they have an
+// Idempotency-Key header, or if retrying non-idempotent requests is enabled, because the
+// server may have processed the request before it failed.
+func (r *Request) isRetryable() bool {
+	if r.options.RetryNonIdempotent {
+		return true
+	}
+
+	switch r.method {
+	case "", http.MethodGet, http.MethodHead, http.MethodOptions, http.MethodTrace,
+		http.MethodPut, http.MethodDelete:
+		return true
+	}
+
+	// Same as the check of net/http for replayable requests.
+	_, hasIdempotencyKey := r.header["Idempotency-Key"]
+	_, hasXIdempotencyKey := r.header["X-Idempotency-Key"]
+
+	return hasIdempotencyKey || hasXIdempotencyKey
+}
+
 func (r *Request) getTimeout() time.Duration {
 	if r.timeout > 0 {
 		return r.timeout

@@ -102,6 +102,10 @@ func NewClientOptionsFromConfig(
 		}
 
 		opts.Retry = retry
+
+		if config.Retry.RetryNonIdempotent {
+			opts.RetryNonIdempotent = true
+		}
 	}
 
 	if config.Authentication != nil {

@@ -15,9 +15,15 @@
 package httpconfig
 
 import (
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestHTTPRetryConfig_IsZero(t *testing.T) {
@@ -543,6 +549,40 @@ func TestRetryHandleFunc(t *testing.T) {
 		}
 	})
 
+	t.Run("does not retry on certificate verification errors", func(t *testing.T) {
+		handleFunc := retryHandleFunc([]int{})
+
+		testCases := []struct {
+			name string
+			err  error
+		}{
+			{
+				name: "unknown authority",
+				err: &url.Error{Op: "Get", URL: "https://example.com", Err: &tls.CertificateVerificationError{
+					Err: x509.UnknownAuthorityError{},
+				}},
+			},
+			{
+				name: "host name mismatch",
+				err:  &url.Error{Op: "Get", URL: "https://example.com", Err: x509.HostnameError{Host: "example.com"}},
+			},
+			{
+				name: "expired certificate",
+				err: &url.Error{Op: "Get", URL: "https://example.com", Err: x509.CertificateInvalidError{
+					Reason: x509.Expired,
+				}},
+			},
+		}
+
+		for _, tc := range testCases {
+			t.Run(tc.name, func(t *testing.T) {
+				if handleFunc(nil, tc.err) {
+					t.Errorf("expected not to retry on %s", tc.name)
+				}
+			})
+		}
+	})
+
 	t.Run("does not retry on stopped after redirects error", func(t *testing.T) {
 		handleFunc := retryHandleFunc([]int{})
 
@@ -582,4 +622,94 @@ func TestRetryHandleFunc(t *testing.T) {
 			t.Error("expected not to retry on 200 OK")
 		}
 	})
+}
+
+func TestGetRetryAfter(t *testing.T) {
+	testCases := []struct {
+		name          string
+		statusCode    int
+		header        string
+		expectedDelay time.Duration
+		expectedOK    bool
+	}{
+		{name: "429 with seconds", statusCode: 429, header: "5", expectedDelay: 5 * time.Second, expectedOK: true},
+		{name: "503 with seconds", statusCode: 503, header: " 2 ", expectedDelay: 2 * time.Second, expectedOK: true},
+		{name: "500 is ignored", statusCode: 500, header: "5"},
+		{name: "no header", statusCode: 503},
+		{name: "HTTP date is ignored", statusCode: 503, header: "Wed, 21 Oct 2015 07:28:00 GMT"},
+		{name: "negative seconds", statusCode: 503, header: "-1"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := &http.Response{StatusCode: tc.statusCode, Header: http.Header{}}
+			if tc.header != "" {
+				resp.Header.Set("Retry-After", tc.header)
+			}
+
+			delay, ok := getRetryAfter(resp)
+			if ok != tc.expectedOK || delay != tc.expectedDelay {
+				t.Errorf("expected (%s, %t), got (%s, %t)", tc.expectedDelay, tc.expectedOK, delay, ok)
+			}
+		})
+	}
+}
+
+func TestRetryPolicy_RetryAfter(t *testing.T) {
+	testCases := []struct {
+		name             string
+		retryAfter       string
+		maxDelay         *int64
+		expectedRequests int32
+	}{
+		{name: "short Retry-After is honored", retryAfter: "0", expectedRequests: 3},
+		{name: "Retry-After longer than the default maximum stops retries", retryAfter: "3600", expectedRequests: 1},
+		{name: "Retry-After longer than maxDelay stops retries", retryAfter: "1", maxDelay: new(int64(500)), expectedRequests: 1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var requests atomic.Int32
+
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				requests.Add(1)
+				w.Header().Set("Retry-After", tc.retryAfter)
+				w.WriteHeader(http.StatusServiceUnavailable)
+			}))
+			defer server.Close()
+
+			client, err := NewClientFromConfig(&HTTPClientConfig{
+				Retry: &HTTPRetryConfig{
+					MaxAttempts: 3,
+					Delay:       new(int64(1)),
+					MaxDelay:    tc.maxDelay,
+				},
+			})
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			defer client.Close()
+
+			startTime := time.Now()
+
+			resp, err := client.R(http.MethodGet, server.URL).Execute(t.Context())
+			if err == nil {
+				t.Fatal("expected an error, got nil")
+			}
+
+			// When retries stop early, the last response is returned with the error.
+			if tc.expectedRequests == 1 && (resp == nil || resp.StatusCode != http.StatusServiceUnavailable) {
+				t.Errorf("expected the 503 response to be returned, got: %v", resp)
+			}
+
+			if got := requests.Load(); got != tc.expectedRequests {
+				t.Errorf("expected %d requests, got %d", tc.expectedRequests, got)
+			}
+
+			if elapsed := time.Since(startTime); elapsed > 5*time.Second {
+				t.Errorf("expected the request to return quickly, took %s", elapsed)
+			}
+		})
+	}
 }
