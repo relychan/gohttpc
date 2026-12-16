@@ -15,6 +15,7 @@
 package authc
 
 import (
+	"errors"
 	"testing"
 
 	"github.com/hasura/goenvconf"
@@ -28,6 +29,41 @@ import (
 func ptrEnvString(value string) *goenvconf.EnvString {
 	v := goenvconf.NewEnvStringValue(value)
 	return &v
+}
+
+func TestNewAuthenticatorFromConfig_NilConfig(t *testing.T) {
+	testCases := []struct {
+		name     string
+		config   *HTTPClientAuthConfig
+		expected error
+	}{
+		{name: "nil config", config: nil, expected: errSecuritySchemeDefinitionRequired},
+		{name: "nil scheme", config: &HTTPClientAuthConfig{}, expected: errSecuritySchemeDefinitionRequired},
+		{
+			name:     "nil basic config",
+			config:   &HTTPClientAuthConfig{HTTPClientAuthenticatorConfig: (*basicauth.BasicAuthConfig)(nil)},
+			expected: authscheme.ErrAuthConfigRequired,
+		},
+		{
+			name:     "nil http config",
+			config:   &HTTPClientAuthConfig{HTTPClientAuthenticatorConfig: (*httpauth.HTTPAuthConfig)(nil)},
+			expected: authscheme.ErrAuthConfigRequired,
+		},
+		{
+			name:     "nil oauth2 config",
+			config:   &HTTPClientAuthConfig{HTTPClientAuthenticatorConfig: (*oauth2scheme.OAuth2Config)(nil)},
+			expected: authscheme.ErrAuthConfigRequired,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := NewAuthenticatorFromConfig(tc.config, nil)
+			if !errors.Is(err, tc.expected) {
+				t.Errorf("expected error %v, got: %v", tc.expected, err)
+			}
+		})
+	}
 }
 
 func TestNewAuthenticatorFromConfig(t *testing.T) {

@@ -72,49 +72,61 @@ func ValidateTokenLocation(tokenLocation TokenLocation) (TokenLocation, error) {
 }
 
 // InjectRequest injects the authentication token value into the request.
+// If replace is false and the request already has a value at the location, the existing value is kept.
+// Returns true if the request has the credential at the location after the call.
 func (tl TokenLocation) InjectRequest(
 	req *http.Request,
 	value string,
 	replace bool,
 ) (bool, error) {
+	if !tl.In.IsValid() {
+		return false, nil
+	}
+
+	if !replace && tl.hasValue(req) {
+		return true, nil
+	}
+
+	if value == "" {
+		return false, nil
+	}
+
 	value = tl.addTokenSchemeToValue(value)
 
 	switch tl.In {
 	case InHeader:
-		if !replace && req.Header.Get(tl.Name) != "" {
-			return true, nil
-		}
-
-		if value != "" {
-			req.Header.Set(tl.Name, value)
-
-			return true, nil
-		}
-
-		return false, nil
+		req.Header.Set(tl.Name, value)
 	case InQuery:
-		if value == "" {
-			return false, nil
-		}
-
 		q := req.URL.Query()
-		q.Add(tl.Name, value)
+		q.Set(tl.Name, value)
 
 		req.URL.RawQuery = q.Encode()
-
-		return true, nil
 	case InCookie:
-		// Cookies should be forwarded from the frontend client side.
-		if !replace {
-			for _, cookie := range req.Cookies() {
-				if cookie.Name == tl.Name && value != "" {
-					return true, nil
-				}
-			}
+		if replace {
+			removeCookie(req, tl.Name)
 		}
+
+		// Cookie attributes only apply to Set-Cookie responses. A request sends only the name and value.
+		req.AddCookie(&http.Cookie{Name: tl.Name, Value: value}) //nolint:gosec
 	}
 
-	return false, nil
+	return true, nil
+}
+
+// hasValue checks if the request already has a value at the location.
+func (tl TokenLocation) hasValue(req *http.Request) bool {
+	switch tl.In {
+	case InHeader:
+		return req.Header.Get(tl.Name) != ""
+	case InQuery:
+		return req.URL.Query().Get(tl.Name) != ""
+	case InCookie:
+		cookie, err := req.Cookie(tl.Name)
+
+		return err == nil && cookie.Value != ""
+	default:
+		return false
+	}
 }
 
 func (tl TokenLocation) addTokenSchemeToValue(value string) string {
@@ -127,5 +139,18 @@ func (tl TokenLocation) addTokenSchemeToValue(value string) string {
 		return value
 	default:
 		return tl.Scheme + " " + value
+	}
+}
+
+// removeCookie removes all cookies with the given name from the request.
+func removeCookie(req *http.Request, name string) {
+	cookies := req.Cookies()
+
+	req.Header.Del("Cookie")
+
+	for _, cookie := range cookies {
+		if cookie.Name != name {
+			req.AddCookie(cookie)
+		}
 	}
 }

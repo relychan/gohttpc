@@ -212,23 +212,129 @@ func TestTokenLocation_InjectRequest_Cookie(t *testing.T) {
 		}
 	})
 
-	t.Run("returns false when cookie does not exist and replace=false", func(t *testing.T) {
+	t.Run("injects cookie when cookie does not exist", func(t *testing.T) {
 		location := TokenLocation{
 			In:   InCookie,
 			Name: "session",
 		}
 
 		req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
+		req.AddCookie(&http.Cookie{Name: "other", Value: "1"})
 
 		injected, err := location.InjectRequest(req, "new-value", false)
 		if err != nil {
 			t.Errorf("unexpected error: %v", err)
 		}
 
-		if injected {
-			t.Error("expected injected to be false when cookie does not exist")
+		if !injected {
+			t.Error("expected token to be injected")
+		}
+
+		cookie, err := req.Cookie("session")
+		if err != nil || cookie.Value != "new-value" {
+			t.Errorf("expected session cookie to be 'new-value', got %v, %v", cookie, err)
+		}
+
+		if other, err := req.Cookie("other"); err != nil || other.Value != "1" {
+			t.Errorf("expected other cookie to be preserved, got %v, %v", other, err)
 		}
 	})
+
+	t.Run("replaces existing cookie when replace=true", func(t *testing.T) {
+		location := TokenLocation{
+			In:   InCookie,
+			Name: "session",
+		}
+
+		req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
+		req.AddCookie(&http.Cookie{Name: "session", Value: "existing-value"})
+		req.AddCookie(&http.Cookie{Name: "other", Value: "1"})
+
+		injected, err := location.InjectRequest(req, "new-value", true)
+		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+
+		if !injected {
+			t.Error("expected token to be injected")
+		}
+
+		var sessions []string
+
+		for _, cookie := range req.Cookies() {
+			if cookie.Name == "session" {
+				sessions = append(sessions, cookie.Value)
+			}
+		}
+
+		if len(sessions) != 1 || sessions[0] != "new-value" {
+			t.Errorf("expected one session cookie 'new-value', got %v", sessions)
+		}
+
+		if other, err := req.Cookie("other"); err != nil || other.Value != "1" {
+			t.Errorf("expected other cookie to be preserved, got %v, %v", other, err)
+		}
+	})
+}
+
+func TestTokenLocation_InjectRequest_NoDuplicateQuery(t *testing.T) {
+	location := TokenLocation{
+		In:   InQuery,
+		Name: "access_token",
+	}
+
+	t.Run("keeps existing query value when replace=false", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "https://example.com/api?access_token=old", nil)
+
+		injected, err := location.InjectRequest(req, "new", false)
+		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+
+		if !injected {
+			t.Error("expected injected to be true when the query parameter exists")
+		}
+
+		if values := req.URL.Query()["access_token"]; len(values) != 1 || values[0] != "old" {
+			t.Errorf("expected access_token to be [old], got %v", values)
+		}
+	})
+
+	t.Run("replaces existing query value when replace=true", func(t *testing.T) {
+		req := httptest.NewRequest(http.MethodGet, "https://example.com/api?access_token=old", nil)
+
+		_, err := location.InjectRequest(req, "new", true)
+		if err != nil {
+			t.Errorf("unexpected error: %v", err)
+		}
+
+		if values := req.URL.Query()["access_token"]; len(values) != 1 || values[0] != "new" {
+			t.Errorf("expected access_token to be [new], got %v", values)
+		}
+	})
+}
+
+func TestTokenLocation_InjectRequest_EmptyValueWithScheme(t *testing.T) {
+	location := TokenLocation{
+		In:     InHeader,
+		Name:   "Authorization",
+		Scheme: "bearer",
+	}
+
+	req := httptest.NewRequest(http.MethodGet, "https://example.com", nil)
+
+	injected, err := location.InjectRequest(req, "", false)
+	if err != nil {
+		t.Errorf("unexpected error: %v", err)
+	}
+
+	if injected {
+		t.Error("expected injected to be false for empty value")
+	}
+
+	if got := req.Header.Get("Authorization"); got != "" {
+		t.Errorf("expected no Authorization header, got %q", got)
+	}
 }
 
 func TestTokenLocation_addTokenSchemeToValue(t *testing.T) {

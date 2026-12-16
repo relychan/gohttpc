@@ -226,6 +226,12 @@ func (s *Host) CheckHealth(ctx context.Context) {
 		body = bytes.NewBuffer(s.healthCheckPolicy.body)
 	}
 
+	// While the circuit is open, results are not recorded. Move to the half-open state once
+	// the open delay has passed so that the result of this probe can close the circuit.
+	if s.healthCheckPolicy.IsOpen() && !s.healthCheckPolicy.TryAcquirePermit() {
+		return
+	}
+
 	requestContext, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 
@@ -254,6 +260,7 @@ func (s *Host) CheckHealth(ctx context.Context) {
 
 	goutils.CloseResponse(resp)
 
+	s.recordHTTPStatus(resp.StatusCode)
 	s.healthCheckPolicy.RecordResult(resp.StatusCode)
 }
 
@@ -275,7 +282,10 @@ func (s *Host) NewRequest(
 	requestPath string,
 	body io.Reader,
 ) (*http.Request, error) {
-	if s.healthCheckPolicy != nil && s.healthCheckPolicy.State() == circuitbreaker.OpenState {
+	// Once the open delay has passed, TryAcquirePermit moves the circuit to the half-open state
+	// so that this request can test if the host has recovered.
+	if s.healthCheckPolicy != nil && s.healthCheckPolicy.IsOpen() &&
+		!s.healthCheckPolicy.TryAcquirePermit() {
 		lastHTTPErrorStatus, isOutage := s.GetLastHTTPErrorStatus()
 		if isOutage {
 			// Returns error directly if HTTP status >= 502, except 504.
@@ -301,8 +311,9 @@ func (s *Host) Do(req *http.Request) (*http.Response, error) {
 	}
 
 	if resp != nil {
+		s.recordHTTPStatus(resp.StatusCode)
+
 		if resp.StatusCode >= http.StatusInternalServerError {
-			s.lastHTTPErrorStatus.Store(int32(resp.StatusCode))
 			s.healthCheckPolicy.RecordFailure()
 		} else {
 			s.healthCheckPolicy.RecordSuccess()
@@ -322,6 +333,16 @@ func (s *Host) Close() {
 
 	if s.healthCheckPolicy != nil {
 		s.healthCheckPolicy.Close()
+	}
+}
+
+// recordHTTPStatus keeps the status if it is a server error, or clears the last error status
+// once the host responds without one.
+func (s *Host) recordHTTPStatus(status int) {
+	if status >= http.StatusInternalServerError {
+		s.lastHTTPErrorStatus.Store(int32(status))
+	} else {
+		s.lastHTTPErrorStatus.Store(0)
 	}
 }
 

@@ -21,7 +21,6 @@ import (
 
 	"github.com/failsafe-go/failsafe-go/circuitbreaker"
 	"github.com/relychan/gohttpc/loadbalancer"
-	"github.com/relychan/goutils"
 )
 
 // WeightedRoundRobin represents the load balancer for
@@ -33,7 +32,8 @@ type WeightedRoundRobin struct {
 	hosts        []*loadbalancer.Host
 	isSameWeight bool
 	totalWeight  int32
-	tick         *time.Ticker
+	// Stops the running health check loop, if any.
+	stopHealthCheck context.CancelFunc
 }
 
 var _ loadbalancer.LoadBalancer = (*WeightedRoundRobin)(nil)
@@ -121,19 +121,21 @@ func (wrr *WeightedRoundRobin) Refresh(servers []*loadbalancer.Host) error {
 	return nil
 }
 
-// Close method does the cleanup by stopping the [time.Ticker] on the load balancer.
+// Close stops the health check loop if it is running, and closes all hosts.
 func (wrr *WeightedRoundRobin) Close() error {
 	wrr.lock.Lock()
-	defer wrr.lock.Unlock()
 
-	if wrr.tick == nil {
-		return nil
+	stopHealthCheck := wrr.stopHealthCheck
+	wrr.stopHealthCheck = nil
+	hosts := wrr.hosts
+
+	wrr.lock.Unlock()
+
+	if stopHealthCheck != nil {
+		stopHealthCheck()
 	}
 
-	wrr.tick.Stop()
-	wrr.tick = nil
-
-	for _, host := range wrr.hosts {
+	for _, host := range hosts {
 		host.Close()
 	}
 
@@ -148,29 +150,35 @@ func (wrr *WeightedRoundRobin) Hosts() []*loadbalancer.Host {
 	return wrr.hosts
 }
 
-// StartHealthCheck starts a ticker to run health checking for servers in the background.
+// StartHealthCheck runs health checks for the hosts at every interval.
+// It blocks until the context is canceled or [WeightedRoundRobin.Close] is called,
+// so run it in a goroutine. Starting it again stops the previous loop.
 func (wrr *WeightedRoundRobin) StartHealthCheck(ctx context.Context) {
 	if wrr.healthCheckInterval <= 0 {
 		return
 	}
 
-	if wrr.tick != nil {
-		goutils.CatchWarnErrorFunc(wrr.Close)
-	}
-
-	newTicker := time.NewTicker(wrr.healthCheckInterval)
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
 
 	wrr.lock.Lock()
-	wrr.tick = newTicker
+
+	if wrr.stopHealthCheck != nil {
+		wrr.stopHealthCheck()
+	}
+
+	wrr.stopHealthCheck = cancel
+
 	wrr.lock.Unlock()
+
+	ticker := time.NewTicker(wrr.healthCheckInterval)
+	defer ticker.Stop()
 
 	for {
 		select {
 		case <-ctx.Done():
-			goutils.CatchWarnErrorFunc(wrr.Close)
-
 			return
-		case <-newTicker.C:
+		case <-ticker.C:
 			for _, host := range wrr.Hosts() {
 				host.CheckHealth(ctx)
 			}

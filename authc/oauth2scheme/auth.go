@@ -51,6 +51,10 @@ func NewOAuth2Credential(
 	config *OAuth2Config,
 	options *authscheme.HTTPClientAuthenticatorOptions,
 ) (*OAuth2Credential, error) {
+	if config == nil {
+		return nil, authscheme.ErrAuthConfigRequired
+	}
+
 	var location *authscheme.TokenLocation
 
 	if config.TokenLocation == nil {
@@ -103,7 +107,8 @@ func (oc *OAuth2Credential) Authenticate(
 	// Copy the location so that concurrent requests do not modify the shared value.
 	location := *oc.location
 
-	if location.Scheme == "" {
+	// The token type is an Authorization scheme. It does not belong in query or cookie values.
+	if location.Scheme == "" && location.In == authscheme.InHeader {
 		location.Scheme = strings.ToLower(token.Type())
 	}
 
@@ -189,6 +194,12 @@ func newClientCredentialsConfig(
 ) (*clientcredentials.Config, error) {
 	getter := options.GetEnvFunc()
 	flow := config.Flows.ClientCredentials
+
+	// Check the required fields first. They are pointers and must not be dereferenced if nil.
+	err := flow.Validate()
+	if err != nil {
+		return nil, err
+	}
 
 	rawTokenURL, err := flow.TokenURL.GetCustom(getter)
 	if err != nil {

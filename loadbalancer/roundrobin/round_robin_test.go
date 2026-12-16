@@ -239,8 +239,9 @@ func TestWeightedRoundRobinIntegration(t *testing.T) {
 		t.Errorf("expected open state on host 3; got: %s", hosts[2].State().String())
 	}
 
-	time.Sleep(100 * time.Millisecond)
+	// Stop health checks first so that only the round robin moves the host out of the open state.
 	cancel()
+	time.Sleep(100 * time.Millisecond)
 
 	for range 4 {
 		wrr.nextRoundRobin()

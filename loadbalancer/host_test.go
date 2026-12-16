@@ -228,7 +228,7 @@ func TestHost_Do_StatusTracking(t *testing.T) {
 		}
 	})
 
-	t.Run("does not overwrite status on successful request", func(t *testing.T) {
+	t.Run("clears status on successful request", func(t *testing.T) {
 		callCount := 0
 		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			callCount++
@@ -254,17 +254,17 @@ func TestHost_Do_StatusTracking(t *testing.T) {
 			t.Errorf("expected lastHTTPErrorStatus to be %d after first request, got %d", http.StatusBadGateway, status)
 		}
 
-		// Second request - should not overwrite the error status
+		// Second request - the host has recovered, so the error status is cleared
 		req2, _ := http.NewRequest(http.MethodGet, server.URL, nil)
 		_, _ = host.Do(req2)
 
 		status, isOutage := host.GetLastHTTPErrorStatus()
-		if status != http.StatusBadGateway {
-			t.Errorf("expected lastHTTPErrorStatus to remain %d after successful request, got %d", http.StatusBadGateway, status)
+		if status != 0 {
+			t.Errorf("expected lastHTTPErrorStatus to be cleared after successful request, got %d", status)
 		}
 
-		if !isOutage {
-			t.Error("expected isOutage to remain true after successful request")
+		if isOutage {
+			t.Error("expected isOutage to be false after successful request")
 		}
 	})
 

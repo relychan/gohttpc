@@ -28,6 +28,10 @@ func NewAuthenticatorFromConfig(
 	config *HTTPClientAuthConfig,
 	options *authscheme.HTTPClientAuthenticatorOptions,
 ) (authscheme.HTTPClientAuthenticator, error) {
+	if config == nil || config.HTTPClientAuthenticatorConfig == nil {
+		return nil, errSecuritySchemeDefinitionRequired
+	}
+
 	switch conf := config.HTTPClientAuthenticatorConfig.(type) {
 	case *basicauth.BasicAuthConfig:
 		return basicauth.NewBasicCredential(conf, options)
