@@ -222,17 +222,11 @@ func (r *Request) logExecution( //nolint:gocognit,funlen,maintidx,cyclop
 
 	span.SetAttributes(semconv.URLPath(endpoint.Path))
 
-	if endpoint.Host == "" {
-		_, port, _ := otelutils.SplitHostPort(
-			endpoint.Host,
-			endpoint.Scheme,
-		)
-
+	if endpoint.Host != "" {
 		requestDurationAttrs = addRequestMetricAttributes(
 			requestDurationAttrs,
 			r.method,
 			endpoint,
-			port,
 		)
 	}
 
@@ -536,8 +530,6 @@ func (r *Request) doRequest( //nolint:funlen,maintidx
 		return nil, err
 	}
 
-	_, port, _ := otelutils.SplitHostPort(req.URL.Host, req.URL.Scheme)
-
 	var commonAttrs []attribute.KeyValue
 
 	if r.options.CustomAttributesFunc != nil {
@@ -545,7 +537,7 @@ func (r *Request) doRequest( //nolint:funlen,maintidx
 	}
 
 	commonAttrs = slices.Grow(commonAttrs, 8)
-	commonAttrs = addRequestMetricAttributes(commonAttrs, r.method, req.URL, port)
+	commonAttrs = addRequestMetricAttributes(commonAttrs, r.method, req.URL)
 
 	span.SetAttributes(commonAttrs...)
 	span.SetAttributes(semconv.URLFull(redactURL(req.URL)))
