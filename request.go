@@ -183,18 +183,33 @@ func (r *Request) SetAuthenticator(authenticator authscheme.HTTPClientAuthentica
 	r.authenticator = authenticator
 }
 
-func (r *Request) applyAuth(req *http.Request) error {
-	authenticator := r.authenticator
-
-	if authenticator == nil {
-		authenticator = r.options.Authenticator
+func (r *Request) getAuthenticator() authscheme.HTTPClientAuthenticator {
+	if r.authenticator != nil {
+		return r.authenticator
 	}
 
+	return r.options.Authenticator
+}
+
+func (r *Request) applyAuth(req *http.Request) error {
+	authenticator := r.getAuthenticator()
 	if authenticator == nil {
 		return nil
 	}
 
 	return authenticator.Authenticate(req)
+}
+
+// handleUnauthorized lets the authenticator drop a cached credential that the server rejected.
+func (r *Request) handleUnauthorized(req *http.Request, resp *http.Response) {
+	if resp.StatusCode != http.StatusUnauthorized {
+		return
+	}
+
+	invalidator, ok := r.getAuthenticator().(authscheme.CredentialInvalidator)
+	if ok {
+		invalidator.InvalidateCredential(req)
+	}
 }
 
 func (r *Request) getRetryPolicy() retrypolicy.RetryPolicy[*http.Response] {

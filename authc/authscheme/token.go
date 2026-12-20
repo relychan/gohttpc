@@ -83,7 +83,7 @@ func (tl TokenLocation) InjectRequest(
 		return false, nil
 	}
 
-	if !replace && tl.hasValue(req) {
+	if !replace && tl.GetValue(req) != "" {
 		return true, nil
 	}
 
@@ -113,19 +113,23 @@ func (tl TokenLocation) InjectRequest(
 	return true, nil
 }
 
-// hasValue checks if the request already has a value at the location.
-func (tl TokenLocation) hasValue(req *http.Request) bool {
+// GetValue returns the value of the request at the location, including the scheme if any.
+// Returns an empty string if the request has no value there.
+func (tl TokenLocation) GetValue(req *http.Request) string {
 	switch tl.In {
 	case InHeader:
-		return req.Header.Get(tl.Name) != ""
+		return req.Header.Get(tl.Name)
 	case InQuery:
-		return req.URL.Query().Get(tl.Name) != ""
+		return req.URL.Query().Get(tl.Name)
 	case InCookie:
 		cookie, err := req.Cookie(tl.Name)
+		if err != nil {
+			return ""
+		}
 
-		return err == nil && cookie.Value != ""
+		return cookie.Value
 	default:
-		return false
+		return ""
 	}
 }
 

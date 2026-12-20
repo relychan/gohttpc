@@ -306,6 +306,14 @@ func (s *Host) NewRequest(
 func (s *Host) Do(req *http.Request) (*http.Response, error) {
 	resp, err := s.httpClient.Do(req)
 
+	// Let the authenticator of the host drop a cached credential that the server rejected.
+	if resp != nil && resp.StatusCode == http.StatusUnauthorized {
+		invalidator, ok := s.authenticator.(authscheme.CredentialInvalidator)
+		if ok {
+			invalidator.InvalidateCredential(req)
+		}
+	}
+
 	if s.healthCheckPolicy == nil {
 		return resp, err
 	}
