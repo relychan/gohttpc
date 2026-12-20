@@ -529,6 +529,35 @@ func TestRetryHandleFunc(t *testing.T) {
 		}
 	})
 
+	t.Run("custom HTTP status codes replace the default ones", func(t *testing.T) {
+		handleFunc := retryHandleFunc([]int{408, 503})
+
+		testCases := []struct {
+			statusCode  int
+			shouldRetry bool
+		}{
+			{http.StatusRequestTimeout, true},
+			{http.StatusServiceUnavailable, true},
+			{http.StatusInternalServerError, false},
+			{http.StatusBadGateway, false},
+			{http.StatusTooManyRequests, false},
+		}
+
+		for _, tc := range testCases {
+			if result := handleFunc(&http.Response{StatusCode: tc.statusCode}, nil); result != tc.shouldRetry {
+				t.Errorf("expected retry=%v for status %d, got %v", tc.shouldRetry, tc.statusCode, result)
+			}
+		}
+	})
+
+	t.Run("custom HTTP status codes do not stop retries on errors", func(t *testing.T) {
+		handleFunc := retryHandleFunc([]int{503})
+
+		if !handleFunc(nil, errors.New("connection reset by peer")) {
+			t.Error("expected to retry on a connection error")
+		}
+	})
+
 	t.Run("does not retry on unsupported protocol scheme error", func(t *testing.T) {
 		handleFunc := retryHandleFunc([]int{})
 
@@ -698,8 +727,8 @@ func TestRetryPolicy_RetryAfter(t *testing.T) {
 				t.Fatal("expected an error, got nil")
 			}
 
-			// When retries stop early, the last response is returned with the error.
-			if tc.expectedRequests == 1 && (resp == nil || resp.StatusCode != http.StatusServiceUnavailable) {
+			// The last response is returned with the error, whether retries stop early or are exceeded.
+			if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
 				t.Errorf("expected the 503 response to be returned, got: %v", resp)
 			}
 
@@ -711,5 +740,114 @@ func TestRetryPolicy_RetryAfter(t *testing.T) {
 				t.Errorf("expected the request to return quickly, took %s", elapsed)
 			}
 		})
+	}
+}
+
+func TestHTTPRetryConfig_ToRetryPolicyValidation(t *testing.T) {
+	testCases := []struct {
+		name         string
+		config       HTTPRetryConfig
+		expectedErrs []error
+	}{
+		{
+			name:         "zero delay",
+			config:       HTTPRetryConfig{MaxAttempts: 3, Delay: new(int64(0))},
+			expectedErrs: []error{errRetryPolicyDelayPositive},
+		},
+		{
+			name:         "negative max delay",
+			config:       HTTPRetryConfig{MaxAttempts: 3, MaxDelay: new(int64(-1))},
+			expectedErrs: []error{errRetryPolicyMaxDelayNegative},
+		},
+		{
+			name:         "negative jitter",
+			config:       HTTPRetryConfig{MaxAttempts: 3, Jitter: new(int64(-100))},
+			expectedErrs: []error{errRetryPolicyJitterNegative},
+		},
+		{
+			name:         "negative jitter factor",
+			config:       HTTPRetryConfig{MaxAttempts: 3, JitterFactor: new(-0.1)},
+			expectedErrs: []error{errRetryPolicyInvalidJitter},
+		},
+		{
+			name:         "jitter factor larger than 1",
+			config:       HTTPRetryConfig{MaxAttempts: 3, JitterFactor: new(1.5)},
+			expectedErrs: []error{errRetryPolicyInvalidJitter},
+		},
+		{
+			name:         "jitter and jitter factor",
+			config:       HTTPRetryConfig{MaxAttempts: 3, Jitter: new(int64(100)), JitterFactor: new(0.25)},
+			expectedErrs: []error{errRetryPolicyJitterConflict},
+		},
+		{
+			name: "all errors are reported",
+			config: HTTPRetryConfig{
+				MaxAttempts:  3,
+				Delay:        new(int64(0)),
+				MaxDelay:     new(int64(-1)),
+				JitterFactor: new(2.0),
+			},
+			expectedErrs: []error{errRetryPolicyDelayPositive, errRetryPolicyMaxDelayNegative, errRetryPolicyInvalidJitter},
+		},
+		{
+			name:   "zero jitter with jitter factor",
+			config: HTTPRetryConfig{MaxAttempts: 3, Jitter: new(int64(0)), JitterFactor: new(0.25)},
+		},
+		{
+			name:   "jitter factor bounds",
+			config: HTTPRetryConfig{MaxAttempts: 3, JitterFactor: new(1.0)},
+		},
+		{
+			name:   "zero max delay",
+			config: HTTPRetryConfig{MaxAttempts: 3, MaxDelay: new(int64(0))},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			policy, err := tc.config.ToRetryPolicy()
+
+			if len(tc.expectedErrs) == 0 {
+				if err != nil || policy == nil {
+					t.Fatalf("expected a policy, got error %v", err)
+				}
+
+				return
+			}
+
+			for _, expected := range tc.expectedErrs {
+				if !errors.Is(err, expected) {
+					t.Errorf("expected error %v, got %v", expected, err)
+				}
+			}
+		})
+	}
+}
+
+func TestHTTPRetryConfig_MaxAttemptsIncludesFirstRequest(t *testing.T) {
+	for _, maxAttempts := range []int{1, 3} {
+		var requests atomic.Int32
+
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			requests.Add(1)
+			w.WriteHeader(http.StatusServiceUnavailable)
+		}))
+
+		client, err := NewClientFromConfig(&HTTPClientConfig{
+			Retry: &HTTPRetryConfig{MaxAttempts: maxAttempts, Delay: new(int64(1))},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		_, _ = client.R(http.MethodGet, server.URL).Execute(t.Context())
+
+		_ = client.Close()
+
+		server.Close()
+
+		if int(requests.Load()) != maxAttempts {
+			t.Errorf("maxAttempts %d: expected %d requests, got %d", maxAttempts, maxAttempts, requests.Load())
+		}
 	}
 }

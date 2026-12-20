@@ -770,7 +770,7 @@
         "maxAttempts": {
           "type": "integer",
           "minimum": 0,
-          "description": "Maximum number of retry attempts."
+          "description": "Maximum number of attempts, including the first request.\nFor example, 3 sends the request at most 3 times: the first request and 2 retries. 1 disables retries."
         },
         "delay": {
           "type": "integer",
@@ -788,7 +788,7 @@
             "type": "integer"
           },
           "type": "array",
-          "description": "HTTPStatus retries if the remote service returns one of these http status"
+          "description": "HTTPStatus lists the HTTP status codes to retry. If set, it replaces the default list:\n429 Too Many Requests and 5xx statuses except 501 Not Implemented."
         },
         "multiplier": {
           "type": "number",
@@ -797,11 +797,14 @@
         },
         "jitter": {
           "type": "integer",
-          "description": "For each retry delay, a random portion of the jitter will be added or subtracted to the delay.\nFor example: a jitter of 100 milliseconds will randomly add between -100 and 100 milliseconds to each retry delay.\nReplaces any previously configured jitter factor."
+          "minimum": 0,
+          "description": "For each retry delay, a random portion of the jitter will be added or subtracted to the delay.\nFor example: a jitter of 100 milliseconds will randomly add between -100 and 100 milliseconds to each retry delay.\nMust not be negative. Cannot be set together with jitterFactor."
         },
         "jitterFactor": {
           "type": "number",
-          "description": "For each retry delay, a random portion of the delay multiplied by the jitterFactor will be added or subtracted to the delay.\nFor example: a retry delay of 100 milliseconds and a jitterFactor of .25 will result in a random retry delay between 75 and 125 milliseconds.\nReplaces any previously configured jitter duration."
+          "maximum": 1,
+          "minimum": 0,
+          "description": "For each retry delay, a random portion of the delay multiplied by the jitterFactor will be added or subtracted to the delay.\nFor example: a retry delay of 100 milliseconds and a jitterFactor of .25 will result in a random retry delay between 75 and 125 milliseconds.\nMust be in between 0 and 1. Cannot be set together with jitter."
         },
         "retryNonIdempotent": {
           "type": "boolean",
