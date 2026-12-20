@@ -662,12 +662,13 @@
               "type": "null"
             }
           ],
-          "description": "KeepAliveInterval is the time between keep-alive probes. If zero, a default value of 15 seconds is used."
+          "description": "KeepAliveInterval is the time between keep-alive probes. Defaults to 30 seconds.\nIf zero, a default value of 15 seconds is used."
         },
         "keepAliveCount": {
           "oneOf": [
             {
               "type": "integer",
+              "minimum": 0,
               "description": "KeepAliveCount is the maximum number of keep-alive probes that can go unanswered before dropping a connection.\nIf zero, a default value of 9 is used."
             },
             {
@@ -729,11 +730,13 @@
         },
         "interval": {
           "type": "integer",
+          "minimum": 0,
           "description": "Health check interval in seconds. Disabled if the interval is negative or equals 0. Default to 60 seconds",
           "default": 60
         },
         "timeout": {
           "type": "integer",
+          "minimum": 0,
           "description": "Timeout in seconds. Disabled if the timeout is negative or equals 0. Default to 5 seconds",
           "default": 5
         },
@@ -749,11 +752,13 @@
         },
         "successThreshold": {
           "type": "integer",
+          "minimum": 1,
           "description": "SuccessThreshold is the minimum consecutive successes for the probe to be considered successful after having failed. Defaults to 1. Minimum value is 1.",
           "default": 1
         },
         "failureThreshold": {
           "type": "integer",
+          "minimum": 1,
           "description": "Failure threshold. After a probe fails threshold times in a row, the HTTP client considers that the overall check has failed. Default to 5. Minimum value is 1",
           "default": 3
         }
@@ -841,7 +846,7 @@
               "type": "null"
             }
           ],
-          "description": "Response header timeout, if non-zero, specifies the amount of time to wait for a server's response headers after fully writing the request (including its body, if any).\nThis time does not include the time to read the response body.\nThis timeout is used to cover cases where the tcp connection works but the server never answers."
+          "description": "Response header timeout, if non-zero, specifies the amount of time to wait for a server's response headers after fully writing the request (including its body, if any).\nThis time does not include the time to read the response body.\nThis timeout is used to cover cases where the tcp connection works but the server never answers.\nDefaults to 1 minute if the client has no timeout. Otherwise, the client timeout covers it, and there is no limit by default."
         },
         "tlsHandshakeTimeout": {
           "oneOf": [
@@ -863,12 +868,13 @@
               "type": "null"
             }
           ],
-          "description": "Expect continue timeout, if non-zero, specifies the amount of time to wait for a server's first response headers after fully writing the request headers if the request has an \"Expect: 100-continue\" header."
+          "description": "Expect continue timeout, if non-zero, specifies the amount of time to wait for a server's first response headers after fully writing the request headers if the request has an \"Expect: 100-continue\" header.\nDefaults to 1 second."
         },
         "maxIdleConns": {
           "oneOf": [
             {
               "type": "integer",
+              "minimum": 0,
               "description": "MaxIdleConns controls the maximum number of idle (keep-alive) connections across all hosts. Zero means no limit."
             },
             {
@@ -880,7 +886,8 @@
           "oneOf": [
             {
               "type": "integer",
-              "description": "MaxIdleConnsPerHost, if non-zero, controls the maximum idle (keep-alive) connections to keep per-host."
+              "minimum": 0,
+              "description": "MaxIdleConnsPerHost, if non-zero, controls the maximum idle (keep-alive) connections to keep per-host.\nDefaults to GOMAXPROCS + 1."
             },
             {
               "type": "null"
@@ -891,6 +898,7 @@
           "oneOf": [
             {
               "type": "integer",
+              "minimum": 0,
               "description": "MaxConnsPerHost optionally limits the total number of connections per host, including connections in the dialing, active, and idle states.\nOn limit violation, dials will block. Zero means no limit."
             },
             {
@@ -902,6 +910,7 @@
           "oneOf": [
             {
               "type": "integer",
+              "minimum": 0,
               "description": "MaxResponseHeaderBytes specifies a limit on how many response bytes are allowed in the server's response header.\nZero means to use a default limit."
             },
             {
@@ -913,6 +922,7 @@
           "oneOf": [
             {
               "type": "integer",
+              "minimum": 0,
               "description": "ReadBufferSize specifies the size of the read buffer used when reading from the transport.\nIf zero, a default (currently 4KB) is used."
             },
             {
@@ -924,6 +934,7 @@
           "oneOf": [
             {
               "type": "integer",
+              "minimum": 0,
               "description": "WriteBufferSize specifies the size of the write buffer used when writing to the transport.\nIf zero, a default (currently 4KB) is used."
             },
             {

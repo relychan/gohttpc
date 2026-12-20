@@ -59,15 +59,15 @@ type HTTPHealthCheckConfig struct {
 	// Request headers to be sent to health check requests.
 	Headers map[string]goenvconf.EnvString `json:"headers,omitempty" yaml:"headers,omitempty"`
 	// Health check interval in seconds. Disabled if the interval is negative or equals 0. Default to 60 seconds
-	Interval *int `json:"interval,omitempty" yaml:"interval,omitempty" jsonschema:"default=60,min=0"`
+	Interval *int `json:"interval,omitempty" yaml:"interval,omitempty" jsonschema:"default=60,minimum=0"`
 	// Timeout in seconds. Disabled if the timeout is negative or equals 0. Default to 5 seconds
-	Timeout *int `json:"timeout,omitempty" yaml:"timeout,omitempty" jsonschema:"default=5,min=0"`
+	Timeout *int `json:"timeout,omitempty" yaml:"timeout,omitempty" jsonschema:"default=5,minimum=0"`
 	// SuccessStatus is expected successful HTTP status. Default to HTTP 200 OK.
 	SuccessStatus *int `json:"successStatus,omitempty" yaml:"successStatus,omitempty" jsonschema:"default=200,enum=200,enum=201,enum=204"`
 	// SuccessThreshold is the minimum consecutive successes for the probe to be considered successful after having failed. Defaults to 1. Minimum value is 1.
-	SuccessThreshold *int `json:"successThreshold,omitempty" yaml:"successThreshold,omitempty" jsonschema:"default=1,min=1"`
+	SuccessThreshold *int `json:"successThreshold,omitempty" yaml:"successThreshold,omitempty" jsonschema:"default=1,minimum=1"`
 	// Failure threshold. After a probe fails threshold times in a row, the HTTP client considers that the overall check has failed. Default to 5. Minimum value is 1
-	FailureThreshold *int `json:"failureThreshold,omitempty" yaml:"failureThreshold,omitempty" jsonschema:"default=3,min=1"`
+	FailureThreshold *int `json:"failureThreshold,omitempty" yaml:"failureThreshold,omitempty" jsonschema:"default=3,minimum=1"`
 }
 
 // ToPolicyBuilder validates the health check config and create the policy builder.
