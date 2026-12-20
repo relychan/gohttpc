@@ -113,3 +113,59 @@ func TestExecute_RetryContextCanceled(t *testing.T) {
 		t.Errorf("expected the retry delay to stop when the context is canceled, took %s", elapsed)
 	}
 }
+
+func TestExecute_RetriesExceededReturnsLastResponse(t *testing.T) {
+	var requests atomic.Int32
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		requests.Add(1)
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"title":"Service Unavailable","detail":"try later"}`))
+	}))
+	defer server.Close()
+
+	client := gohttpc.NewClient(gohttpc.WithRetry(newTestRetryPolicy(time.Millisecond)))
+	defer client.Close()
+
+	resp, err := client.R(http.MethodGet, server.URL).Execute(t.Context())
+
+	if requests.Load() != 3 {
+		t.Fatalf("expected 3 requests, got %d", requests.Load())
+	}
+
+	if resp == nil || resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("expected the last response with status 503, got %v", resp)
+	}
+
+	if retrypolicy.IsExceededError(err) || strings.Contains(err.Error(), "retries exceeded") {
+		t.Errorf("expected the error of the last attempt, got %v", err)
+	}
+
+	httpErr := assertHTTPError(t, err, http.StatusServiceUnavailable)
+	if httpErr.Detail != "try later" {
+		t.Errorf("expected detail 'try later', got %q", httpErr.Detail)
+	}
+}
+
+func TestExecute_RetriesExceededReturnsLastError(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	serverURL := server.URL
+	server.Close()
+
+	client := gohttpc.NewClient(gohttpc.WithRetry(newTestRetryPolicy(time.Millisecond)))
+	defer client.Close()
+
+	resp, err := client.R(http.MethodGet, serverURL).Execute(t.Context())
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+
+	if resp != nil {
+		t.Errorf("expected no response, got status %d", resp.StatusCode)
+	}
+
+	if retrypolicy.IsExceededError(err) {
+		t.Errorf("expected the connection error of the last attempt, got %v", err)
+	}
+}

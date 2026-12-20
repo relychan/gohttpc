@@ -26,6 +26,7 @@ import (
 	"time"
 
 	"github.com/failsafe-go/failsafe-go"
+	"github.com/failsafe-go/failsafe-go/retrypolicy"
 	"github.com/hasura/gotel/otelutils"
 	"github.com/relychan/goutils"
 	"github.com/relychan/goutils/httpheader"
@@ -436,7 +437,29 @@ func (r *Request) executeWithRetries(
 	}
 
 	// The context stops the retries and interrupts the delay between attempts when it is canceled.
-	return failsafe.With(r.getRetryPolicy()).WithContext(ctx).Get(operation)
+	resp, err := failsafe.With(r.getRetryPolicy()).WithContext(ctx).Get(operation)
+
+	return unwrapRetriesExceeded(resp, err)
+}
+
+// unwrapRetriesExceeded returns the last response and error when the retries are exceeded,
+// as other failures do, instead of a nil response and an error that prints the whole response.
+// The ExceededError is kept if the last attempt failed without an error.
+func unwrapRetriesExceeded(resp *http.Response, err error) (*http.Response, error) {
+	exceededErr := retrypolicy.AsExceededError(err)
+	if exceededErr == nil {
+		return resp, err
+	}
+
+	if lastResp, ok := exceededErr.LastResult.(*http.Response); ok && lastResp != nil {
+		resp = lastResp
+	}
+
+	if exceededErr.LastError != nil {
+		return resp, exceededErr.LastError
+	}
+
+	return resp, err
 }
 
 func (r *Request) compressBody(logger *slog.Logger) (io.Reader, error) {
