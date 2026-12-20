@@ -108,10 +108,23 @@ func NewClientOptionsFromConfig(
 		}
 	}
 
+	httpClient, err := NewHTTPClientFromConfig(config, opts)
+	if err != nil {
+		return nil, err
+	}
+
+	opts.HTTPClient = httpClient
+
 	if config.Authentication != nil {
+		// Token requests use the HTTP client of the API, so that its TLS and transport settings apply.
+		authOptions := opts.HTTPClientAuthenticatorOptions
+		if authOptions.HTTPClient == nil {
+			authOptions.HTTPClient = httpClient
+		}
+
 		authenticator, err := authc.NewAuthenticatorFromConfig(
 			config.Authentication,
-			&opts.HTTPClientAuthenticatorOptions,
+			&authOptions,
 		)
 		if err != nil {
 			return nil, err
@@ -119,13 +132,6 @@ func NewClientOptionsFromConfig(
 
 		opts.Authenticator = authenticator
 	}
-
-	httpClient, err := NewHTTPClientFromConfig(config, opts)
-	if err != nil {
-		return nil, err
-	}
-
-	opts.HTTPClient = httpClient
 
 	return opts, nil
 }

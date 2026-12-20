@@ -640,6 +640,8 @@ func (r *Request) doRequest( //nolint:funlen,maintidx
 		return nil, err
 	}
 
+	r.handleUnauthorized(req, rawResp)
+
 	statusCodeAttr := semconv.HTTPResponseStatusCode(rawResp.StatusCode)
 	commonAttrs = append(commonAttrs, statusCodeAttr)
 	commonAttrsSet := metric.WithAttributeSet(attribute.NewSet(commonAttrs...))

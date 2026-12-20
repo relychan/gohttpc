@@ -257,10 +257,14 @@ func (tc TLSConfig) convertTLSVersion(v string, defaultVersion uint16) (uint16, 
 // loadTLSConfig loads TLS certificates and returns a tls.Config.
 // This will set the RootCAs and Certificates of a tls.Config.
 func loadTLSConfig(tlsConfig *TLSConfig) (*tls.Config, error) {
-	var (
-		insecureSkipVerify bool
-		err                error
-	)
+	// Invalid settings, such as minVersion greater than maxVersion, would otherwise fail later
+	// in the TLS handshake with a confusing error.
+	err := tlsConfig.Validate()
+	if err != nil {
+		return nil, fmt.Errorf("invalid TLS config: %w", err)
+	}
+
+	var insecureSkipVerify bool
 
 	if tlsConfig.InsecureSkipVerify != nil {
 		insecureSkipVerify, err = tlsConfig.InsecureSkipVerify.GetOrDefault(false)

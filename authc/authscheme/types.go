@@ -32,6 +32,13 @@ type HTTPClientAuthenticator interface {
 	Close() error
 }
 
+// CredentialInvalidator is implemented by authenticators that cache credentials, such as OAuth2 tokens.
+// The client calls InvalidateCredential with the sent request when the server responds 401 Unauthorized,
+// so that the next request gets a new credential instead of sending the rejected one until it expires.
+type CredentialInvalidator interface {
+	InvalidateCredential(req *http.Request)
+}
+
 // HTTPClientAuthenticatorConfig abstracts an interface of the HTTP client authentication config.
 type HTTPClientAuthenticatorConfig interface {
 	goutils.IsZeroer
@@ -217,6 +224,10 @@ func WithAuthenticationName(name string) AuthenticateOption {
 // HTTPClientAuthenticatorOptions define common options for the authenticator client.
 type HTTPClientAuthenticatorOptions struct {
 	GetEnv goenvconf.GetEnvFunc
+	// HTTPClient sends the requests of the authenticator, such as OAuth2 token requests.
+	// Set it to the HTTP client of the API so that its TLS, proxy and transport settings apply.
+	// If nil, [http.DefaultClient] is used.
+	HTTPClient *http.Client
 }
 
 // NewHTTPClientAuthenticatorOptions creates a new [HTTPClientAuthenticatorOptions] instance.
@@ -243,6 +254,14 @@ func (hcao HTTPClientAuthenticatorOptions) GetEnvFunc() goenvconf.GetEnvFunc {
 
 // HTTPClientAuthenticatorOption defines a function to modify [HTTPClientAuthenticatorOptions].
 type HTTPClientAuthenticatorOption func(*HTTPClientAuthenticatorOptions)
+
+// WithHTTPClient returns a function to set the HTTP client that sends the requests of the authenticator,
+// such as OAuth2 token requests.
+func WithHTTPClient(httpClient *http.Client) HTTPClientAuthenticatorOption {
+	return func(hao *HTTPClientAuthenticatorOptions) {
+		hao.HTTPClient = httpClient
+	}
+}
 
 // WithGetEnvFunc returns a function to set the GetEnvFunc getter to [HTTPClientAuthenticatorOptions].
 func WithGetEnvFunc(
