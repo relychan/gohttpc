@@ -30,11 +30,12 @@ type HTTPDialerConfig struct {
 	Timeout *goutils.Duration `json:"timeout,omitempty" jsonschema:"oneof_ref=#/$defs/Duration,oneof_type=null" yaml:"timeout"`
 	// Keep-alive probes are enabled by default.
 	KeepAliveEnabled *bool `json:"keepAliveEnabled,omitempty" yaml:"keepAliveEnabled"`
-	// KeepAliveInterval is the time between keep-alive probes. If zero, a default value of 15 seconds is used.
+	// KeepAliveInterval is the time between keep-alive probes. Defaults to 30 seconds.
+	// If zero, a default value of 15 seconds is used.
 	KeepAliveInterval *goutils.Duration `json:"keepAliveInterval,omitempty" jsonschema:"oneof_ref=#/$defs/Duration,oneof_type=null" yaml:"keepAliveInterval"`
 	// KeepAliveCount is the maximum number of keep-alive probes that can go unanswered before dropping a connection.
 	// If zero, a default value of 9 is used.
-	KeepAliveCount *int `json:"keepAliveCount,omitempty" jsonschema:"nullable,min=0" yaml:"keepAliveCount"`
+	KeepAliveCount *int `json:"keepAliveCount,omitempty" jsonschema:"nullable,minimum=0" yaml:"keepAliveCount"`
 	// KeepAliveIdle is the time that the connection must be idle before the first keep-alive probe is sent.
 	// If zero, a default value of 15 seconds is used.
 	KeepAliveIdle *goutils.Duration `json:"keepAliveIdle,omitempty" jsonschema:"oneof_ref=#/$defs/Duration,oneof_type=null" yaml:"keepAliveIdle"`
@@ -71,27 +72,30 @@ type HTTPTransportConfig struct {
 	// Response header timeout, if non-zero, specifies the amount of time to wait for a server's response headers after fully writing the request (including its body, if any).
 	// This time does not include the time to read the response body.
 	// This timeout is used to cover cases where the tcp connection works but the server never answers.
+	// Defaults to 1 minute if the client has no timeout. Otherwise, the client timeout covers it, and there is no limit by default.
 	ResponseHeaderTimeout *goutils.Duration `json:"responseHeaderTimeout,omitempty" jsonschema:"oneof_ref=#/$defs/Duration,oneof_type=null" yaml:"responseHeaderTimeout"`
 	// TLS handshake timeout is the maximum amount of time to wait for a TLS handshake. Zero means no timeout.
 	TLSHandshakeTimeout *goutils.Duration `json:"tlsHandshakeTimeout,omitempty" jsonschema:"oneof_ref=#/$defs/Duration,oneof_type=null" yaml:"tlsHandshakeTimeout"`
 	// Expect continue timeout, if non-zero, specifies the amount of time to wait for a server's first response headers after fully writing the request headers if the request has an "Expect: 100-continue" header.
+	// Defaults to 1 second.
 	ExpectContinueTimeout *goutils.Duration `json:"expectContinueTimeout,omitempty" jsonschema:"oneof_ref=#/$defs/Duration,oneof_type=null" yaml:"expectContinueTimeout"`
 	// MaxIdleConns controls the maximum number of idle (keep-alive) connections across all hosts. Zero means no limit.
-	MaxIdleConns *int `json:"maxIdleConns,omitempty" jsonschema:"nullable,min=0" yaml:"maxIdleConns"`
+	MaxIdleConns *int `json:"maxIdleConns,omitempty" jsonschema:"nullable,minimum=0" yaml:"maxIdleConns"`
 	// MaxIdleConnsPerHost, if non-zero, controls the maximum idle (keep-alive) connections to keep per-host.
-	MaxIdleConnsPerHost *int `json:"maxIdleConnsPerHost,omitempty" jsonschema:"nullable,min=0" yaml:"maxIdleConnsPerHost"`
+	// Defaults to GOMAXPROCS + 1.
+	MaxIdleConnsPerHost *int `json:"maxIdleConnsPerHost,omitempty" jsonschema:"nullable,minimum=0" yaml:"maxIdleConnsPerHost"`
 	// MaxConnsPerHost optionally limits the total number of connections per host, including connections in the dialing, active, and idle states.
 	// On limit violation, dials will block. Zero means no limit.
-	MaxConnsPerHost *int `json:"maxConnsPerHost,omitempty" jsonschema:"nullable,min=0" yaml:"maxConnsPerHost"`
+	MaxConnsPerHost *int `json:"maxConnsPerHost,omitempty" jsonschema:"nullable,minimum=0" yaml:"maxConnsPerHost"`
 	// MaxResponseHeaderBytes specifies a limit on how many response bytes are allowed in the server's response header.
 	// Zero means to use a default limit.
-	MaxResponseHeaderBytes *int64 `json:"maxResponseHeaderBytes,omitempty" jsonschema:"nullable,min=0" yaml:"maxResponseHeaderBytes"`
+	MaxResponseHeaderBytes *int64 `json:"maxResponseHeaderBytes,omitempty" jsonschema:"nullable,minimum=0" yaml:"maxResponseHeaderBytes"`
 	// ReadBufferSize specifies the size of the read buffer used when reading from the transport.
 	// If zero, a default (currently 4KB) is used.
-	ReadBufferSize *int `json:"readBufferSize,omitempty" jsonschema:"nullable,min=0" yaml:"readBufferSize"`
+	ReadBufferSize *int `json:"readBufferSize,omitempty" jsonschema:"nullable,minimum=0" yaml:"readBufferSize"`
 	// WriteBufferSize specifies the size of the write buffer used when writing to the transport.
 	// If zero, a default (currently 4KB) is used.
-	WriteBufferSize *int `json:"writeBufferSize,omitempty" jsonschema:"nullable,min=0" yaml:"writeBufferSize"`
+	WriteBufferSize *int `json:"writeBufferSize,omitempty" jsonschema:"nullable,minimum=0" yaml:"writeBufferSize"`
 	// ForceAttemptHTTP2 controls whether HTTP/2 is enabled when a non-zero Dial, DialTLS, or DialContext func or TLSClientConfig is provided.
 	// Default is true.
 	ForceAttemptHTTP2 *bool `json:"forceAttemptHTTP2,omitempty" yaml:"forceAttemptHTTP2"`
@@ -142,14 +146,18 @@ func TransportFromConfig(
 	dialer := DialerFromConfig(dialerConf)
 
 	defaultTransport := &http.Transport{
-		Proxy:                 http.ProxyFromEnvironment,
-		MaxIdleConns:          100,
-		ResponseHeaderTimeout: time.Minute,
+		Proxy:        http.ProxyFromEnvironment,
+		MaxIdleConns: 100,
+		// The default of net/http keeps only 2 idle connections per host. Concurrent requests
+		// to the same host would open and close connections instead of reusing them.
+		MaxIdleConnsPerHost:   runtime.GOMAXPROCS(0) + 1,
+		ResponseHeaderTimeout: defaultResponseHeaderTimeout(clientOptions),
 		IdleConnTimeout:       90 * time.Second,
 		TLSHandshakeTimeout:   10 * time.Second,
-		ExpectContinueTimeout: 10 * time.Second,
+		ExpectContinueTimeout: time.Second,
 		ForceAttemptHTTP2:     true,
-		DisableCompression:    true,
+		// The client decompresses responses itself, with a configurable size limit.
+		DisableCompression: true,
 	}
 
 	defaultTransport.DialContext = transportDialContext(
@@ -161,6 +169,17 @@ func TransportFromConfig(
 	}
 
 	return applyTransport(ttc, defaultTransport)
+}
+
+// defaultResponseHeaderTimeout returns the time to wait for response headers when it is not configured.
+// The timeout of the client covers the whole request. A shorter header timeout would fail slow requests
+// before the client timeout, so there is no limit. Without a client timeout, it stops waiting for a server that never answers.
+func defaultResponseHeaderTimeout(clientOptions *ClientOptions) time.Duration {
+	if clientOptions != nil && clientOptions.Timeout > 0 {
+		return 0
+	}
+
+	return time.Minute
 }
 
 func applyTransport(ttc *HTTPTransportConfig, defaultTransport *http.Transport) *http.Transport {
@@ -186,8 +205,6 @@ func applyTransport(ttc *HTTPTransportConfig, defaultTransport *http.Transport) 
 
 	if ttc.MaxIdleConnsPerHost != nil && *ttc.MaxIdleConnsPerHost > 0 {
 		defaultTransport.MaxIdleConnsPerHost = *ttc.MaxIdleConnsPerHost
-	} else {
-		defaultTransport.MaxIdleConnsPerHost = runtime.GOMAXPROCS(0) + 1
 	}
 
 	if ttc.ResponseHeaderTimeout != nil {
